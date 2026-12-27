@@ -1,0 +1,220 @@
+import PocketBase, { BaseAuthStore, LocalAuthStore, type RecordAuthResponse } from "pocketbase";
+
+export const sessionKey = "pocketcontext.wire.reader.auth";
+export const ACCOUNT_EMAIL = "account@local.invalid";
+
+function makeAuthStore(): BaseAuthStore {
+  try {
+    const k = `${sessionKey}.probe`;
+    window.localStorage.setItem(k, "1");
+    window.localStorage.removeItem(k);
+    return new LocalAuthStore(sessionKey);
+  } catch {
+    return new BaseAuthStore();
+  }
+}
+
+const authStore = makeAuthStore();
+if (authStore.record?.collectionName !== "users" || !authStore.isValid) {
+  authStore.clear();
+}
+
+export const pb = new PocketBase(
+  typeof window === "undefined" ? "http://localhost" : window.location.origin,
+  authStore,
+);
+pb.autoCancellation(false);
+
+export type AuthMode = "password" | "email";
+
+export interface AuthModeInfo {
+  mode: AuthMode;
+  identitySignIn: boolean;
+  codeOnly: boolean;
+}
+
+export interface ChatRecord {
+  id: string;
+  natural_key: string;
+  chat_key: string;
+  chat_type: string;
+  title: string;
+  username: string;
+  member_count: number;
+  description: string;
+  folder: string;
+  last_message_at: string;
+  last_message_preview: string;
+  message_count: number;
+  notes: string;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface ContactRecord {
+  id: string;
+  natural_key: string;
+  telegram_id: string;
+  username: string;
+  full_name: string;
+  phone: string;
+  bio: string;
+  is_bot: boolean;
+  notes: string;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface MessageRecord {
+  id: string;
+  chat_id: string;
+  chat_title?: string;
+  chat_type?: string;
+  message_uid: string;
+  sender_contact_id: string;
+  sender_name: string;
+  sender_username: string;
+  body: string;
+  reply_preview: string;
+  forwarded_from: string;
+  media_type: string;
+  sent_at: string;
+  is_from_me: boolean;
+  source: string;
+}
+
+export interface IngestRunRecord {
+  id: string;
+  source: string;
+  surface: string;
+  items_received: number;
+  items_upserted: number;
+  items_skipped: number;
+  page_url: string;
+  created: string;
+}
+
+export interface IngestTokenMeta {
+  id: string;
+  label: string;
+  token_prefix: string;
+  last_used_at: string;
+  revoked_at: string;
+  created: string;
+}
+
+export interface SearchResultItem {
+  id: string;
+  excerpt?: string;
+  snippet?: string;
+  score?: number;
+}
+
+export interface SearchResponse {
+  query?: string;
+  generation: string;
+  hits?: SearchResultItem[];
+  results?: SearchResultItem[];
+  hasMore: boolean;
+}
+
+export function errorMessage(err: unknown): string {
+  if (err && typeof err === "object") {
+    const e = err as { response?: { message?: string }; message?: string };
+    if (e.response?.message) return e.response.message;
+    if (e.message) return e.message;
+  }
+  return "Request failed";
+}
+
+function saveAuth(auth: RecordAuthResponse) {
+  pb.authStore.save(auth.token, auth.record);
+}
+
+export const api = {
+  isSignedIn(): boolean {
+    return pb.authStore.isValid && pb.authStore.record?.collectionName === "users";
+  },
+  signOut(): void {
+    pb.authStore.clear();
+  },
+  onAuthChange(cb: () => void): () => void {
+    return pb.authStore.onChange(() => cb());
+  },
+  async loginMode(): Promise<AuthModeInfo> {
+    const res = await pb.send<{ mode?: string; identitySignIn?: boolean; codeOnly?: boolean }>(
+      "/api/bundle/auth-mode",
+      { method: "GET" },
+    );
+    return {
+      mode: res.mode === "email" ? "email" : "password",
+      identitySignIn: Boolean(res.identitySignIn),
+      codeOnly: Boolean(res.codeOnly),
+    };
+  },
+  async loginPassword(password: string): Promise<void> {
+    const res = await pb.collection("users").authWithPassword(ACCOUNT_EMAIL, password);
+    saveAuth(res);
+  },
+  async loginCode(code: string): Promise<void> {
+    const res = await pb.send<RecordAuthResponse>("/api/bundle/redeem", {
+      method: "POST",
+      body: { code: code.trim() },
+    });
+    saveAuth(res);
+  },
+  async requestEmailLogin(email: string): Promise<string> {
+    const res = await pb.send<{ otpId: string }>("/api/collections/users/request-otp", {
+      method: "POST",
+      body: { email: email.trim() },
+    });
+    return res.otpId;
+  },
+  async loginEmailCode(otpId: string, code: string): Promise<void> {
+    const res = await pb.send<RecordAuthResponse>("/api/collections/users/auth-with-otp-code", {
+      method: "POST",
+      body: { otpId, code: code.trim() },
+    });
+    saveAuth(res);
+  },
+  async loginEmailLink(otpId: string, password: string): Promise<void> {
+    const res = await pb.collection("users").authWithOTP(otpId, password);
+    saveAuth(res);
+  },
+  async loginWithDrop(code: string, state: string): Promise<void> {
+    const res = await pb.send<RecordAuthResponse>("/api/drop/sign-in", {
+      method: "POST",
+      body: { code, state },
+    });
+    saveAuth(res);
+  },
+  async read<T = unknown>(op: string, input: Record<string, unknown> = {}): Promise<T> {
+    return pb.send<T>("/api/wire/read", {
+      method: "POST",
+      body: { op, input },
+    });
+  },
+  async write<T = unknown>(op: string, input: Record<string, unknown> = {}): Promise<T> {
+    return pb.send<T>("/api/wire/write", {
+      method: "POST",
+      body: { op, input },
+    });
+  },
+  async importJSON(filename: string, jsonText: string): Promise<{
+    items_received: number;
+    items_upserted: number;
+    items_skipped: number;
+    counts: Record<string, number>;
+  }> {
+    return pb.send("/api/wire/import-json", {
+      method: "POST",
+      body: { filename, json_text: jsonText },
+    });
+  },
+  async search(index: string, query: string, limit = 25): Promise<SearchResponse> {
+    return pb.send<SearchResponse>("/api/context/search", {
+      method: "POST",
+      body: { index, query, limit },
+    });
+  },
+};

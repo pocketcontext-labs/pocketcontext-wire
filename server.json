@@ -1,0 +1,131 @@
+{
+  "authCollection": "users",
+  "tables": {
+    "contacts": [
+      "id",
+      "natural_key",
+      "telegram_id",
+      "username",
+      "full_name",
+      "phone",
+      "bio",
+      "is_bot",
+      "notes",
+      "first_seen_at",
+      "last_seen_at",
+      "created",
+      "updated"
+    ],
+    "chats": [
+      "id",
+      "natural_key",
+      "chat_key",
+      "chat_type",
+      "title",
+      "username",
+      "member_count",
+      "description",
+      "folder",
+      "last_message_at",
+      "last_message_preview",
+      "message_count",
+      "notes",
+      "first_seen_at",
+      "last_seen_at",
+      "created",
+      "updated"
+    ],
+    "messages": [
+      "id",
+      "natural_key",
+      "chat_id",
+      "message_uid",
+      "sender_contact_id",
+      "sender_name",
+      "sender_username",
+      "body",
+      "reply_to_uid",
+      "reply_preview",
+      "forwarded_from",
+      "media_type",
+      "media_caption",
+      "sent_at",
+      "sent_precision",
+      "is_from_me",
+      "source",
+      "first_seen_at",
+      "last_seen_at",
+      "created",
+      "updated"
+    ],
+    "ingest_runs": [
+      "id",
+      "source",
+      "surface",
+      "items_received",
+      "items_upserted",
+      "items_skipped",
+      "page_url",
+      "created"
+    ]
+  },
+  "public": {
+    "collections": [
+      "contacts",
+      "chats",
+      "messages",
+      "ingest_runs"
+    ]
+  },
+  "timeoutMs": 2000,
+  "maxRows": 500,
+  "maxBytes": 1048576,
+  "tracing": {
+    "enabled": false,
+    "service": "pocketcontext-wire",
+    "delivery": "buffer",
+    "captureSql": true,
+    "maxBytes": 16777216
+  },
+  "search": {
+    "maxIndexBytes": 8388608,
+    "cacheBytes": 67108864,
+    "indexes": {
+      "messages": {
+        "collection": "messages",
+        "columns": [
+          "sender_name",
+          "sender_username",
+          "body",
+          "media_caption",
+          "forwarded_from",
+          "reply_preview"
+        ],
+        "snippetColumn": "body"
+      },
+      "chats": {
+        "collection": "chats",
+        "columns": [
+          "title",
+          "username",
+          "description",
+          "folder",
+          "last_message_preview",
+          "notes"
+        ],
+        "snippetColumn": "title"
+      },
+      "contacts": {
+        "collection": "contacts",
+        "columns": [
+          "full_name",
+          "username",
+          "phone",
+          "bio",
+          "notes"
+        ],
+        "snippetColumn": "full_name"
+      }
+    }
+  }
+}
