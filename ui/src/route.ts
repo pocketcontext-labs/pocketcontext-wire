@@ -3,7 +3,7 @@
 // #/contacts/:id, filters, search queries, and modals) so browser Back/Forward,
 // page reloads, and shared deep links always restore the exact view.
 
-export type Tab = "overview" | "chats" | "contacts" | "messages" | "import" | "connect";
+export type Tab = "overview" | "chats" | "contacts" | "messages" | "import" | "connect" | "guide";
 export type ChatFilter = "all" | "dm" | "group" | "channel";
 export type SearchIndex = "messages" | "chats" | "contacts";
 
@@ -89,6 +89,8 @@ export function parseRoute(rawHash: string): WireRoute {
       return { tab: "import", chatFilter: "all" };
     case "connect":
       return { tab: "connect", chatFilter: "all" };
+    case "guide":
+      return { tab: "guide", chatFilter: "all", topic: params.get("topic") || undefined };
     default:
       return {
         tab: "overview",
@@ -152,6 +154,13 @@ export function buildHash(route: Partial<WireRoute> & { tab: Tab }): string {
       return "#/import";
     case "connect":
       return "#/connect";
+    case "guide": {
+      if (route.topic && route.topic.trim()) {
+        params.set("topic", route.topic.trim());
+      }
+      const qs = params.toString();
+      return qs ? `#/guide?${qs}` : "#/guide";
+    }
     default: {
       if (route.index && route.index !== "messages") {
         params.set("index", route.index);

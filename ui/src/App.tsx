@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowDown,
   ArrowLeft,
+  BookOpen,
   Check,
   CheckCheck,
   ChevronRight,
@@ -45,7 +46,11 @@ import {
   type SyncRequestRecord,
 } from "./api";
 import Brand from "./Brand";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import SignIn from "./SignIn";
+import { guideTopicFromHash, helpContent, type HelpTopic } from "./helpContent";
+import { showAllHelp } from "./helpPrefs";
 import { isSigninHash, oauthTargetFromHash } from "./oauthReturn";
 import { buildHash, parseRoute, type ChatFilter, type SearchIndex, type Tab, type WireRoute } from "./route";
 import {
@@ -728,6 +733,16 @@ export default function App() {
   }, [editingChatNote, selectedChat]);
 
   useEffect(() => {
+    if (!signedIn || tab !== "guide") return;
+    const focusTopic = guideTopicFromHash(hash);
+    if (!focusTopic) return;
+    const t = setTimeout(() => {
+      document.getElementById(`guide-${focusTopic}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [signedIn, tab, hash]);
+
+  useEffect(() => {
     if (!signedIn) return;
     setErr("");
     if (tab === "overview") void loadOverview().catch((e) => setErr(errorMessage(e)));
@@ -1172,9 +1187,22 @@ export default function App() {
     { id: "messages", label: "Messages", icon: MessageSquare },
     { id: "import", label: "JSON Backfill", icon: Upload },
     { id: "connect", label: "Chrome & MCP", icon: Chrome },
+    { id: "guide", label: "Guide", icon: BookOpen },
   ];
 
   const currentLabel = navItems.find((n) => n.id === tab)?.label || "Overview";
+  const currentHelpTopic: HelpTopic | null =
+    tab === "guide"
+      ? null
+      : tab === "chats"
+        ? route.members
+          ? "members"
+          : route.topic || selectedChat?.activeTopic
+            ? "forum_topics"
+            : "chats"
+        : tab === "overview" || tab === "contacts" || tab === "messages" || tab === "import" || tab === "connect"
+          ? tab
+          : "overview";
 
   const sidebarContent = (isDrawer: boolean) => (
     <div className="flex flex-col h-full">
@@ -1402,6 +1430,7 @@ export default function App() {
               ) : (
                 <strong className="font-semibold text-[var(--pc-text)] truncate">{currentLabel}</strong>
               )}
+              {currentHelpTopic && <Help topic={currentHelpTopic} />}
             </nav>
           </div>
 
@@ -1436,6 +1465,7 @@ export default function App() {
               <span className="hidden sm:inline">{mirrorTelegramTarget.label}</span>
               <span className="sm:hidden">Telegram</span>
             </a>
+            <Help topic="open_in_telegram" />
           </div>
         </header>
 
@@ -1461,6 +1491,7 @@ export default function App() {
             {/* OVERVIEW */}
             {tab === "overview" && (
               <div className="space-y-6">
+                <PageExplainer id={helpIds.page("overview")} topic="overview" />
                 <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                   <button
                     type="button"
@@ -1520,7 +1551,10 @@ export default function App() {
                 <section className="pc-card p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold m-0">Full-Text Search (FTS5)</h2>
+                      <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
+                        <span>Full-Text Search (FTS5)</span>
+                        <Help topic="search" />
+                      </h2>
                       <p className="text-xs text-[var(--pc-text-muted)] m-0 mt-0.5">
                         Instant local search across captured messages, chats, and contacts.
                       </p>
@@ -1613,7 +1647,10 @@ export default function App() {
                 {/* Recent Capture Batches */}
                 <section className="pc-card p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-base font-semibold m-0">Recent Capture Batches</h2>
+                    <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
+                      <span>Recent Capture Batches</span>
+                      <Help topic="ingest_runs" />
+                    </h2>
                     <button
                       type="button"
                       className="pc-btn pc-btn--secondary pc-btn--sm"
@@ -1672,7 +1709,9 @@ export default function App() {
 
             {/* CHATS (Unified Echo-style Split Master-Detail + Telegram Forum sub-list) */}
             {tab === "chats" && (
-              <div className="pc-card overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-6.25rem)] min-h-[520px]">
+              <div className="space-y-3">
+                <PageExplainer id={helpIds.page("chats")} topic="chats" />
+                <div className="pc-card overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-6.25rem)] min-h-[520px]">
                 {/* Master List (Echo style + Telegram Forum sub-list drill-down) */}
                 <aside className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--pc-border)] flex flex-col max-h-[38dvh] lg:max-h-none bg-[var(--pc-surface)]">
                   {openForumChat ? (
@@ -1700,8 +1739,9 @@ export default function App() {
                             size={34}
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-semibold truncate text-[var(--pc-text)]">
-                              {openForumChat.title || openForumChat.chat_key}
+                            <div className="text-sm font-semibold truncate text-[var(--pc-text)] flex items-center gap-1">
+                              <span className="truncate">{openForumChat.title || openForumChat.chat_key}</span>
+                              <Help topic="forum_topics" />
                             </div>
                             <div className="text-[11px] text-[var(--pc-text-muted)] truncate flex items-center gap-1">
                               {openForumChat.member_count > 0 && (
@@ -1990,6 +2030,7 @@ export default function App() {
                               <h2 className="text-sm font-semibold text-[var(--pc-text)] m-0 truncate">
                                 {chatMembersState?.chat.title || "Group"} — Members
                               </h2>
+                              <Help topic="members" />
                               <span className="pc-chip pc-chip--accent !text-[10.5px] shrink-0">
                                 {chatMembersState
                                   ? chatMembersState.totalDeclared > 0
@@ -2212,6 +2253,7 @@ export default function App() {
                               {selectedChat.chat.notes ? "Edit note" : "Add note"}
                             </span>
                           </button>
+                          <Help topic="private_notes" />
                         </div>
                       </div>
 
@@ -2485,11 +2527,13 @@ export default function App() {
                   )}
                 </section>
               </div>
+              </div>
             )}
 
             {/* CONTACTS (Echo 3-column avatar card grid) */}
             {tab === "contacts" && (
               <div className="space-y-4">
+                <PageExplainer id={helpIds.page("contacts")} topic="contacts" />
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h1 className="text-lg font-semibold m-0">Contacts</h1>
@@ -2559,6 +2603,7 @@ export default function App() {
             {/* MESSAGES (Echo unified card stream) */}
             {tab === "messages" && (
               <div className="space-y-4">
+                <PageExplainer id={helpIds.page("messages")} topic="messages" />
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h1 className="text-lg font-semibold m-0">Messages</h1>
@@ -2624,10 +2669,13 @@ export default function App() {
 
             {/* JSON BACKFILL */}
             {tab === "import" && (
-              <div className="pc-card p-6 space-y-4">
+              <div className="space-y-4">
+                <PageExplainer id={helpIds.page("import")} topic="import" />
+                <div className="pc-card p-6 space-y-4">
                 <div>
-                  <h2 className="text-base font-semibold text-[var(--pc-text)] m-0">
-                    Telegram Desktop JSON Export Backfill
+                  <h2 className="text-base font-semibold text-[var(--pc-text)] m-0 inline-flex items-center gap-1">
+                    <span>Telegram Desktop JSON Export Backfill</span>
+                    <Help topic="import" />
                   </h2>
                   <p className="text-sm text-[var(--pc-text-muted)] mt-1 m-0">
                     In Telegram Desktop, open <em>Settings → Advanced → Export Telegram data</em> (or export any single
@@ -2662,15 +2710,20 @@ export default function App() {
                   </div>
                 )}
               </div>
+              </div>
             )}
 
             {/* CHROME & MCP */}
             {tab === "connect" && (
               <div className="space-y-5">
+                <PageExplainer id={helpIds.page("connect")} topic="connect" />
                 <section className="pc-card p-6 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold m-0">Remote MCP Server</h2>
+                      <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
+                        <span>Remote MCP Server</span>
+                        <Help topic="mcp" />
+                      </h2>
                       <p className="text-xs text-[var(--pc-text-muted)] m-0 mt-1">
                         Connect Antigravity, Claude, Codex, or any MCP-compatible assistant to search and query your
                         Telegram archive using OAuth.
@@ -2698,7 +2751,8 @@ export default function App() {
                   <div>
                     <h2 className="text-base font-semibold flex items-center gap-2 m-0">
                       <Key className="h-4 w-4 text-[var(--pc-accent)]" />
-                      Write-Only Chrome Ingest Tokens
+                      <span>Write-Only Chrome Ingest Tokens</span>
+                      <Help topic="ingest_tokens" />
                     </h2>
                     <p className="text-xs text-[var(--pc-text-muted)] mt-1 m-0">
                       Tokens (<code>wire_ing_…</code>) can only push captures to <code>/api/ingest/batch</code>, test{" "}
@@ -2797,7 +2851,10 @@ export default function App() {
                 </section>
 
                 <section className="pc-card p-6 space-y-3">
-                  <h2 className="text-base font-semibold m-0">Chrome Extension Setup</h2>
+                  <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
+                    <span>Chrome Extension Setup</span>
+                    <Help topic="autopilot" />
+                  </h2>
                   <ol className="text-sm text-[var(--pc-text-muted)] space-y-2 pl-5 m-0 leading-relaxed">
                     <li>
                       Open <code>chrome://extensions</code> with <strong>Developer mode</strong> enabled.
@@ -2819,6 +2876,136 @@ export default function App() {
                 </section>
               </div>
             )}
+
+            {/* GUIDE */}
+            {tab === "guide" && (() => {
+              const focusTopic = guideTopicFromHash(hash);
+              const groups: Array<{ id: "workspace" | "sync" | "setup"; title: string; subtitle: string }> = [
+                {
+                  id: "workspace",
+                  title: "Workspace & Archive",
+                  subtitle:
+                    "Where to find your chats, group topics, member lists, contacts, full-text search, and private notes.",
+                },
+                {
+                  id: "sync",
+                  title: "Syncing with Telegram",
+                  subtitle:
+                    "How Wire stays up to date automatically, how Open in Telegram triggers an instant refresh, and how to import older history.",
+                },
+                {
+                  id: "setup",
+                  title: "Setup & AI Assistants",
+                  subtitle:
+                    "How to connect the Chrome extension safely and let AI assistants search your private Telegram archive.",
+                },
+              ];
+              return (
+                <div className="space-y-6">
+                  <div className="pc-card p-5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-base font-semibold text-[var(--pc-text)]">
+                        <BookOpen className="h-4 w-4 text-[var(--pc-accent)]" />
+                        PocketContext Wire Guide
+                      </div>
+                      <p className="text-xs text-[var(--pc-text-muted)] m-0 leading-relaxed">
+                        Plain-language guide to every page, button, and workflow. Click any <strong>?</strong> icon
+                        anywhere in the app to see where you are, what you can do next, or jump straight to its topic
+                        here.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        showAllHelp();
+                      }}
+                      className="pc-btn pc-btn--secondary pc-btn--sm"
+                    >
+                      Show all help tips again
+                    </button>
+                  </div>
+
+                  <section className="pc-card p-5 space-y-3">
+                    <h2 className="text-sm font-semibold text-[var(--pc-text)] m-0">
+                      Quick Start in 3 Simple Steps
+                    </h2>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/55 p-3.5 space-y-1">
+                        <div className="font-semibold text-[var(--pc-text)]">1. Connect Chrome once</div>
+                        <p className="m-0 text-[var(--pc-text-muted)] leading-relaxed">
+                          Open{" "}
+                          <button
+                            type="button"
+                            onClick={() => navigate("connect")}
+                            className="bg-transparent border-0 p-0 text-[var(--pc-accent)] underline cursor-pointer font-medium"
+                          >
+                            Chrome &amp; MCP
+                          </button>
+                          , copy your Server URL, generate a token, and paste both into the Wire extension in Chrome.
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/55 p-3.5 space-y-1">
+                        <div className="font-semibold text-[var(--pc-text)]">2. Sync your Telegram chats</div>
+                        <p className="m-0 text-[var(--pc-text-muted)] leading-relaxed">
+                          Use Telegram Web normally (Wire saves quietly in the background), turn on{" "}
+                          <strong>Autopilot</strong> in the extension popup to back up all chats automatically, or
+                          upload a Telegram <code>result.json</code> export in{" "}
+                          <button
+                            type="button"
+                            onClick={() => navigate("import")}
+                            className="bg-transparent border-0 p-0 text-[var(--pc-accent)] underline cursor-pointer font-medium"
+                          >
+                            JSON Backfill
+                          </button>
+                          .
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/55 p-3.5 space-y-1">
+                        <div className="font-semibold text-[var(--pc-text)]">3. Search, annotate &amp; refresh</div>
+                        <p className="m-0 text-[var(--pc-text-muted)] leading-relaxed">
+                          Search across every message, add private notes on any chat or contact, and click{" "}
+                          <strong>Open in Telegram</strong> in the top bar anytime you want to open that exact page in
+                          Telegram and refresh it immediately.
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+
+                  {groups.map((grp) => {
+                    const entries = (Object.entries(helpContent) as Array<[HelpTopic, (typeof helpContent)[HelpTopic]]>)
+                      .filter(([, entry]) => entry.section === grp.id);
+                    return (
+                      <section key={grp.id} className="space-y-3">
+                        <div>
+                          <h2 className="text-sm font-semibold text-[var(--pc-text)] m-0">{grp.title}</h2>
+                          <p className="text-xs text-[var(--pc-text-muted)] mt-0.5 m-0">{grp.subtitle}</p>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {entries.map(([key, entry]) => {
+                            const highlighted = focusTopic === key;
+                            return (
+                              <article
+                                key={key}
+                                id={`guide-${key}`}
+                                className={`pc-card p-4 space-y-1.5 transition-colors ${
+                                  highlighted ? "border-[var(--pc-accent)] ring-2 ring-[var(--pc-accent)]/20" : ""
+                                }`}
+                              >
+                                <div className="text-sm font-semibold text-[var(--pc-text)]">{entry.name}</div>
+                                <p className="text-xs text-[var(--pc-text)] leading-relaxed m-0">{entry.what}</p>
+                                <p className="text-xs text-[var(--pc-text-muted)] leading-relaxed m-0">
+                                  {entry.action}
+                                </p>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </main>
       </div>
@@ -2984,8 +3171,9 @@ export default function App() {
             </dl>
 
             <form onSubmit={saveContactNote} className="space-y-2.5">
-              <label className="block text-xs font-medium text-[var(--pc-text-muted)]">
-                Private note (searchable via MCP)
+              <label className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pc-text-muted)]">
+                <span>Private note (searchable via MCP)</span>
+                <Help topic="private_notes" />
               </label>
               <textarea
                 rows={3}
