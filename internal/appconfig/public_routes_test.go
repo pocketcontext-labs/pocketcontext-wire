@@ -12,7 +12,7 @@ func TestPublicRouteAllowlistAndSecretIsolation(t *testing.T) {
 	}
 
 	// Internal security collections must NEVER be exposed in server.json.
-	for _, secret := range []string{"users", "ingest_tokens", "wire_settings"} {
+	for _, secret := range []string{"users", "ingest_tokens", "wire_settings", "sync_requests"} {
 		if cfg.Listed(secret) {
 			t.Fatalf("secret/internal collection %q must NOT be listed in server.json", secret)
 		}
@@ -31,7 +31,10 @@ func TestPublicRouteAllowlistAndSecretIsolation(t *testing.T) {
 		{http.MethodPost, "/api/wire/import-json"},
 		{http.MethodGet, "/api/wire/portable-backup"},
 		{http.MethodGet, "/api/ingest/ping"},
+		{http.MethodGet, "/api/ingest/enrichment-queue"},
+		{http.MethodGet, "/api/ingest/sync-backlog"},
 		{http.MethodPost, "/api/ingest/batch"},
+		{http.MethodPost, "/api/ingest/sync-ack"},
 		{http.MethodGet, "/favicon.ico"},
 		{http.MethodGet, "/apple-touch-icon.png"},
 		{http.MethodGet, "/icon-192.png"},
@@ -53,6 +56,10 @@ func TestPublicRouteAllowlistAndSecretIsolation(t *testing.T) {
 		{http.MethodGet, "/_/"},
 		{http.MethodPost, "/api/bundle/token"},
 		{http.MethodPost, "/api/bundle/flush"},
+		{http.MethodPost, "/api/ingest/enrichment-queue"},
+		{http.MethodDelete, "/api/ingest/enrichment-queue"},
+		{http.MethodPost, "/api/ingest/sync-backlog"},
+		{http.MethodGet, "/api/ingest/sync-ack"},
 	}
 	for _, tc := range blocked {
 		if cfg.Route(tc[0], tc[1]) {

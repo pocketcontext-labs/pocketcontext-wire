@@ -42,10 +42,15 @@ export interface ChatRecord {
   username: string;
   member_count: number;
   description: string;
+  avatar_data?: string;
+  list_order?: number;
+  is_pinned?: boolean;
   folder: string;
   last_message_at: string;
   last_message_preview: string;
+  last_message_status?: string;
   message_count: number;
+  topic_count?: number;
   notes: string;
   first_seen_at: string;
   last_seen_at: string;
@@ -59,10 +64,40 @@ export interface ContactRecord {
   full_name: string;
   phone: string;
   bio: string;
+  avatar_data?: string;
   is_bot: boolean;
   notes: string;
   first_seen_at: string;
   last_seen_at: string;
+}
+
+export interface ChatTopicSummary {
+  id?: string;
+  topic_id?: string;
+  name: string;
+  list_order?: number;
+  is_pinned?: boolean;
+  last_message_at?: string;
+  last_message_preview?: string;
+  message_count: number;
+}
+
+export interface ChatMemberDetail {
+  contact_id: string;
+  telegram_id?: string;
+  username?: string;
+  full_name: string;
+  phone?: string;
+  bio?: string;
+  avatar_data?: string;
+  is_bot?: boolean;
+  notes?: string;
+  role?: string;
+  status_text?: string;
+  message_count: number;
+  last_message_at?: string;
+  first_seen_at?: string;
+  last_seen_at?: string;
 }
 
 export interface MessageRecord {
@@ -71,13 +106,22 @@ export interface MessageRecord {
   chat_title?: string;
   chat_type?: string;
   message_uid: string;
+  topic_name?: string;
   sender_contact_id: string;
   sender_name: string;
   sender_username: string;
   body: string;
+  reply_sender?: string;
   reply_preview: string;
   forwarded_from: string;
   media_type: string;
+  media_thumb_data?: string;
+  link_preview_site?: string;
+  link_preview_title?: string;
+  link_preview_desc?: string;
+  link_preview_url?: string;
+  reactions?: string;
+  delivery_status?: string;
   sent_at: string;
   is_from_me: boolean;
   source: string;
@@ -101,6 +145,22 @@ export interface IngestTokenMeta {
   last_used_at: string;
   revoked_at: string;
   created: string;
+}
+
+export interface SyncRequestRecord {
+  id: string;
+  kind: string;
+  chat_id?: string;
+  chat_key?: string;
+  topic_name?: string;
+  topic_id?: string;
+  contact_id?: string;
+  telegram_url: string;
+  status: "pending" | "claimed" | "done" | "failed";
+  result_summary?: string;
+  requested_at: string;
+  claimed_at?: string;
+  completed_at?: string;
 }
 
 export interface SearchResultItem {

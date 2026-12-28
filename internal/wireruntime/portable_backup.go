@@ -71,6 +71,7 @@ func CreatePortableBackup(ctx context.Context, outPath, liveDB, projectDir, temp
 			}
 			defer db.Close()
 			_, _ = db.ExecContext(ctx, "DELETE FROM ingest_tokens")
+			_, _ = db.ExecContext(ctx, "DELETE FROM sync_requests")
 			return nil
 		},
 	})

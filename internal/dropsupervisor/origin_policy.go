@@ -10,7 +10,7 @@ import (
 // without triggering pocketcontext-core's browser-website Origin guard.
 //
 // Strictly scoped:
-//   - only POST /api/ingest/batch and GET/HEAD /api/ingest/ping
+//   - only POST /api/ingest/batch, GET/HEAD /api/ingest/ping, and GET/HEAD /api/ingest/enrichment-queue
 //   - only when X-Wire-Ingest-Token is present
 //   - only when Origin starts with "chrome-extension://"
 //   - strips Cookie and Authorization so only the revocable write-only ingest
@@ -20,8 +20,8 @@ func rewriteExtensionIngestOrigin(in *http.Request, out *http.Request) {
 		return
 	}
 	path := in.URL.Path
-	allowedRoute := (path == "/api/ingest/batch" && in.Method == http.MethodPost) ||
-		(path == "/api/ingest/ping" && (in.Method == http.MethodGet || in.Method == http.MethodHead))
+	allowedRoute := ((path == "/api/ingest/batch" || path == "/api/ingest/sync-ack") && in.Method == http.MethodPost) ||
+		((path == "/api/ingest/ping" || path == "/api/ingest/enrichment-queue" || path == "/api/ingest/sync-backlog") && (in.Method == http.MethodGet || in.Method == http.MethodHead))
 	if !allowedRoute {
 		return
 	}

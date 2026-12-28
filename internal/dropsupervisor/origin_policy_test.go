@@ -31,16 +31,58 @@ func TestRewriteExtensionIngestOrigin(t *testing.T) {
 		}
 	})
 
-	t.Run("allows chrome-extension origin on GET /api/ingest/ping with ingest token", func(t *testing.T) {
-		in := httptest.NewRequest(http.MethodGet, "https://wire.example/api/ingest/ping", nil)
+	t.Run("allows chrome-extension origin on GET and HEAD /api/ingest/ping and /api/ingest/enrichment-queue with ingest token", func(t *testing.T) {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			for _, path := range []string{"/api/ingest/ping", "/api/ingest/enrichment-queue?kinds=dms&limit=25", "/api/ingest/sync-backlog?wait=4"} {
+				in := httptest.NewRequest(method, "https://wire.example"+path, nil)
+				in.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
+				in.Header.Set("X-Wire-Ingest-Token", "wire_ing_1234567890abcdef")
+				in.Header.Set("Cookie", "pb_auth=secret")
+				in.Header.Set("Authorization", "Bearer jwt")
+				out := in.Clone(in.Context())
+
+				rewriteExtensionIngestOrigin(in, out)
+
+				if got := out.Header.Get("Origin"); got != "" {
+					t.Fatalf("%s %s: expected Origin stripped, got %q", method, path, got)
+				}
+				if got := out.Header.Get("Cookie"); got != "" {
+					t.Fatalf("%s %s: expected Cookie stripped, got %q", method, path, got)
+				}
+				if got := out.Header.Get("Authorization"); got != "" {
+					t.Fatalf("%s %s: expected Authorization stripped, got %q", method, path, got)
+				}
+			}
+		}
+	})
+
+	t.Run("allows chrome-extension origin on POST /api/ingest/sync-ack with ingest token", func(t *testing.T) {
+		in := httptest.NewRequest(http.MethodPost, "https://wire.example/api/ingest/sync-ack", nil)
+		in.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
+		in.Header.Set("X-Wire-Ingest-Token", "wire_ing_1234567890abcdef")
+		in.Header.Set("Cookie", "pb_auth=secret")
+		out := in.Clone(in.Context())
+
+		rewriteExtensionIngestOrigin(in, out)
+
+		if got := out.Header.Get("Origin"); got != "" {
+			t.Fatalf("POST /api/ingest/sync-ack: expected Origin stripped, got %q", got)
+		}
+		if got := out.Header.Get("Cookie"); got != "" {
+			t.Fatalf("POST /api/ingest/sync-ack: expected Cookie stripped, got %q", got)
+		}
+	})
+
+	t.Run("preserves chrome-extension origin on wrong method for /api/ingest/enrichment-queue", func(t *testing.T) {
+		in := httptest.NewRequest(http.MethodPost, "https://wire.example/api/ingest/enrichment-queue", nil)
 		in.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
 		in.Header.Set("X-Wire-Ingest-Token", "wire_ing_1234567890abcdef")
 		out := in.Clone(in.Context())
 
 		rewriteExtensionIngestOrigin(in, out)
 
-		if got := out.Header.Get("Origin"); got != "" {
-			t.Fatalf("expected Origin stripped, got %q", got)
+		if got := out.Header.Get("Origin"); got != "chrome-extension://abcdefghijklmnop" {
+			t.Fatalf("POST /api/ingest/enrichment-queue: expected Origin preserved, got %q", got)
 		}
 	})
 

@@ -114,14 +114,15 @@ func TestSQLReaderDeniesSQLiteInternalsAndSecrets(t *testing.T) {
 		CREATE TABLE users(id TEXT PRIMARY KEY, email TEXT, password TEXT, tokenKey TEXT);
 		CREATE TABLE ingest_tokens(id TEXT PRIMARY KEY, label TEXT, token_prefix TEXT, token_hash TEXT, last_used_at TEXT, revoked_at TEXT, created TEXT);
 		CREATE TABLE contacts(id TEXT PRIMARY KEY, natural_key TEXT, telegram_id TEXT, username TEXT, full_name TEXT, phone TEXT, bio TEXT, is_bot INTEGER, notes TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
-		CREATE TABLE chats(id TEXT PRIMARY KEY, natural_key TEXT, chat_key TEXT, chat_type TEXT, title TEXT, username TEXT, member_count INTEGER, description TEXT, folder TEXT, last_message_at TEXT, last_message_preview TEXT, message_count INTEGER, notes TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
-		CREATE TABLE messages(id TEXT PRIMARY KEY, natural_key TEXT, chat_id TEXT, message_uid TEXT, sender_contact_id TEXT, sender_name TEXT, sender_username TEXT, body TEXT, reply_to_uid TEXT, reply_preview TEXT, forwarded_from TEXT, media_type TEXT, media_caption TEXT, sent_at TEXT, sent_precision TEXT, is_from_me INTEGER, source TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
+		CREATE TABLE chats(id TEXT PRIMARY KEY, natural_key TEXT, chat_key TEXT, chat_type TEXT, title TEXT, username TEXT, member_count INTEGER, description TEXT, is_pinned INTEGER, folder TEXT, last_message_at TEXT, last_message_preview TEXT, message_count INTEGER, notes TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
+		CREATE TABLE chat_members(id TEXT PRIMARY KEY, natural_key TEXT, chat_id TEXT, contact_id TEXT, role TEXT, status_text TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
+		CREATE TABLE messages(id TEXT PRIMARY KEY, natural_key TEXT, chat_id TEXT, message_uid TEXT, topic_name TEXT, sender_contact_id TEXT, sender_name TEXT, sender_username TEXT, body TEXT, reply_to_uid TEXT, reply_preview TEXT, forwarded_from TEXT, media_type TEXT, media_caption TEXT, sent_at TEXT, sent_precision TEXT, is_from_me INTEGER, source TEXT, first_seen_at TEXT, last_seen_at TEXT, created TEXT, updated TEXT);
 		CREATE TABLE ingest_runs(id TEXT PRIMARY KEY, source TEXT, surface TEXT, items_received INTEGER, items_upserted INTEGER, items_skipped INTEGER, page_url TEXT, created TEXT);
 		CREATE VIRTUAL TABLE messages_fts USING fts5(sender_name, body);
 		INSERT INTO users VALUES ('account00000001','account@example.localhost','hash-a','key-a');
 		INSERT INTO ingest_tokens VALUES ('tok000000000001','Mac Chrome','wire_ing_1234','deadbeef','','','2026-01-01');
-		INSERT INTO chats VALUES ('cht000000000001','tg:-1001','tg:-1001','group','Builders','pcbuilders',42,'Group','', '2026-01-01','Hi',1,'','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
-		INSERT INTO messages VALUES ('msg000000000001','msg:cht000000000001:1','cht000000000001','1','','Ada Lovelace','ada','Hello Wire','','','','','','2026-01-01','exact',0,'extension','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
+		INSERT INTO chats VALUES ('cht000000000001','tg:-1001','tg:-1001','group','Builders','pcbuilders',42,'Group',0,'', '2026-01-01','Hi',1,'','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
+		INSERT INTO messages VALUES ('msg000000000001','msg:cht000000000001:1','cht000000000001','1','General Chat','','Ada Lovelace','ada','Hello Wire','','','','','','2026-01-01','exact',0,'extension','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
 		INSERT INTO messages_fts(sender_name, body) SELECT sender_name, body FROM messages;`); err != nil {
 		t.Fatal(err)
 	}

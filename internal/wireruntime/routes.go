@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -150,6 +152,87 @@ func registerIngestRoutes(e *core.ServeEvent) {
 		})
 	})
 
+	e.Router.GET("/api/ingest/enrichment-queue", func(re *core.RequestEvent) error {
+		re.Response.Header().Set("Cache-Control", "no-store")
+		_, _, ok := authorizeIngest(re)
+		if !ok {
+			return re.UnauthorizedError("Valid ingest token or owner session required.", nil)
+		}
+		q := re.Request.URL.Query()
+		kinds := ParseEnrichmentKinds(q.Get("kinds"))
+		limit := 25
+		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+			if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		variant := NormalizeTelegramVariant(q.Get("variant"))
+		out, err := BuildEnrichmentQueue(re.App, kinds, limit, variant)
+		if err != nil {
+			return writeAPIError(re, err)
+		}
+		return re.JSON(http.StatusOK, out)
+	})
+
+	e.Router.GET("/api/ingest/sync-backlog", func(re *core.RequestEvent) error {
+		re.Response.Header().Set("Cache-Control", "no-store")
+		_, _, ok := authorizeIngest(re)
+		if !ok {
+			return re.UnauthorizedError("Valid ingest token or owner session required.", nil)
+		}
+		q := re.Request.URL.Query()
+		limit := 10
+		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+			if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		waitSec := 0
+		if rawWait := strings.TrimSpace(q.Get("wait")); rawWait != "" {
+			if n, err := strconv.Atoi(rawWait); err == nil && n > 0 {
+				if n > 4 {
+					n = 4
+				}
+				waitSec = n
+			}
+		}
+		out, err := ListPendingSyncBacklog(re.App, limit)
+		if err != nil {
+			return writeAPIError(re, err)
+		}
+		if len(out.Items) == 0 && waitSec > 0 {
+			WaitForSyncBacklog(re.Request.Context(), time.Duration(waitSec)*time.Second)
+			if re.Request.Context().Err() == nil {
+				out, err = ListPendingSyncBacklog(re.App, limit)
+				if err != nil {
+					return writeAPIError(re, err)
+				}
+			}
+		}
+		return re.JSON(http.StatusOK, out)
+	})
+
+	e.Router.POST("/api/ingest/sync-ack", func(re *core.RequestEvent) error {
+		re.Response.Header().Set("Cache-Control", "no-store")
+		_, _, ok := authorizeIngest(re)
+		if !ok {
+			return re.UnauthorizedError("Valid ingest token or owner session required.", nil)
+		}
+		var req struct {
+			ID            string `json:"id"`
+			Status        string `json:"status"`
+			ResultSummary string `json:"result_summary"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(re.Response, re.Request.Body, 64<<10)).Decode(&req); err != nil {
+			return re.BadRequestError("Invalid sync-ack JSON.", err)
+		}
+		out, err := AckSyncRequest(re.App, req.ID, req.Status, req.ResultSummary)
+		if err != nil {
+			return writeAPIError(re, err)
+		}
+		return re.JSON(http.StatusOK, map[string]any{"ok": true, "request": out})
+	})
+
 	e.Router.POST("/api/ingest/batch", func(re *core.RequestEvent) error {
 		re.Response.Header().Set("Cache-Control", "no-store")
 		src, _, ok := authorizeIngest(re)
@@ -220,6 +303,9 @@ func writeAPIError(re *core.RequestEvent, err error) error {
 	var ae *apiError
 	if errors.As(err, &ae) {
 		return re.Error(ae.Status, ae.Message, nil)
+	}
+	if re.App != nil {
+		re.App.Logger().Error("wire api internal error", "path", re.Request.URL.Path, "err", err)
 	}
 	return re.InternalServerError("Request failed.", err)
 }

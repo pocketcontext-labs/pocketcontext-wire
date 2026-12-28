@@ -25,6 +25,7 @@
       "username",
       "member_count",
       "description",
+      "is_pinned",
       "folder",
       "last_message_at",
       "last_message_preview",
@@ -40,6 +41,7 @@
       "natural_key",
       "chat_id",
       "message_uid",
+      "topic_name",
       "sender_contact_id",
       "sender_name",
       "sender_username",
@@ -53,6 +55,18 @@
       "sent_precision",
       "is_from_me",
       "source",
+      "first_seen_at",
+      "last_seen_at",
+      "created",
+      "updated"
+    ],
+    "chat_members": [
+      "id",
+      "natural_key",
+      "chat_id",
+      "contact_id",
+      "role",
+      "status_text",
       "first_seen_at",
       "last_seen_at",
       "created",
@@ -73,6 +87,7 @@
     "collections": [
       "contacts",
       "chats",
+      "chat_members",
       "messages",
       "ingest_runs"
     ]
@@ -94,6 +109,7 @@
       "messages": {
         "collection": "messages",
         "columns": [
+          "topic_name",
           "sender_name",
           "sender_username",
           "body",
