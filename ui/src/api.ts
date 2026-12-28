@@ -179,6 +179,55 @@ export interface SearchResponse {
   hasMore: boolean;
 }
 
+export interface GlobalSearchHit {
+  type: "message" | "chat" | "contact";
+  id: string;
+  title: string;
+  subtitle?: string;
+  snippet: string;
+  timestamp: string;
+  score: number;
+  matched_fields: string[];
+  chat_id?: string;
+  chat_title?: string;
+  chat_type?: string;
+  topic_name?: string;
+  sender_name?: string;
+  sender_contact_id?: string;
+  avatar_data?: string;
+  media_type?: string;
+  has_media: boolean;
+  is_from_me: boolean;
+  has_note: boolean;
+  message_count: number;
+}
+
+export interface GlobalSearchFacetBucket {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface GlobalSearchFacets {
+  types: GlobalSearchFacetBucket[];
+  dates: GlobalSearchFacetBucket[];
+  attributes: {
+    with_notes: number;
+    with_media: number;
+    from_me: number;
+  };
+}
+
+export interface GlobalSearchResponse {
+  query: string;
+  took_ms: number;
+  total: number;
+  has_more: boolean;
+  highlight_terms: string[];
+  hits: GlobalSearchHit[];
+  facets: GlobalSearchFacets;
+}
+
 export function errorMessage(err: unknown): string {
   if (err && typeof err === "object") {
     const e = err as { response?: { message?: string }; message?: string };

@@ -39,21 +39,29 @@ import {
   type ChatRecord,
   type ChatTopicSummary,
   type ContactRecord,
+  type GlobalSearchResponse,
   type IngestRunRecord,
   type IngestTokenMeta,
   type MessageRecord,
-  type SearchResultItem,
   type SyncRequestRecord,
 } from "./api";
 import Brand from "./Brand";
+import GlobalSearchView, { HighlightedText } from "./GlobalSearchView";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
 import SignIn from "./SignIn";
 import { guideTopicFromHash, helpContent, type HelpTopic } from "./helpContent";
 import { showAllHelp } from "./helpPrefs";
-import { dataUriToBlobUrl } from "./kit";
+import { dataUriToBlobUrl, registerGlobalSearchShortcut } from "./kit";
 import { isSigninHash, oauthTargetFromHash } from "./oauthReturn";
-import { buildHash, parseRoute, type ChatFilter, type SearchIndex, type Tab, type WireRoute } from "./route";
+import {
+  buildHash,
+  parseRoute,
+  type ChatFilter,
+  type GlobalSearchEntityType,
+  type Tab,
+  type WireRoute,
+} from "./route";
 import {
   buildTelegramContactTarget,
   resolveMirrorTelegramTarget,
@@ -347,15 +355,17 @@ export default function App() {
 
   const [err, setErr] = useState("");
 
-  // Global FTS5 search state
-  const [searchIndex, setSearchIndex] = useState<SearchIndex>(() =>
-    route.tab === "overview" ? route.index || "messages" : "messages",
-  );
+  // Quick Global Search state (Overview) & Global Search Cmd+K focus
+  const [quickSearchType, setQuickSearchType] = useState<GlobalSearchEntityType>("");
   const [searchQuery, setSearchQuery] = useState(() => (route.tab === "overview" ? route.q || "" : ""));
-  const [searchResults, setSearchResults] = useState<SearchResultItem[] | null>(null);
+  const [quickSearchData, setQuickSearchData] = useState<GlobalSearchResponse | null>(null);
   const [searching, setSearching] = useState(false);
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
 
-  // Chat detail state (bottom-anchored chat ergonomics)
+  // Chat detail state (bottom-anchored chat ergonomics + ?msg=<id> deep-link highlight)
+  const [highlightedMsgId, setHighlightedMsgId] = useState("");
+  const lastJumpedMsgKeyRef = useRef("");
+  const lastVisRefreshRef = useRef(0);
   const [selectedChatId, setSelectedChatId] = useState(() => route.chatId || "");
   const [selectedChat, setSelectedChat] = useState<{
     chat: ChatRecord;
@@ -477,11 +487,10 @@ export default function App() {
     } else if (route.tab === "messages") {
       setMessageQuery(route.q || "");
     } else if (route.tab === "overview") {
-      setSearchIndex(route.index || "messages");
       setSearchQuery(route.q || "");
-      if (!route.q) setSearchResults(null);
+      if (!route.q) setQuickSearchData(null);
     }
-  }, [route.tab, route.q, route.tq, route.mq, route.index]);
+  }, [route.tab, route.q, route.tq, route.mq]);
 
   const loadOverview = useCallback(async () => {
     const data = await api.read<OverviewData>("stats.overview");
@@ -519,13 +528,14 @@ export default function App() {
     setTokens(data.items || []);
   }, []);
 
-  const loadChatById = useCallback(async (id: string, topic = "", syncForumPanel = true) => {
+  const loadChatById = useCallback(async (id: string, topic = "", syncForumPanel = true, focusMsgId = "") => {
     if (!id) return;
     const seq = ++chatLoadSeqRef.current;
     setSelectedChatId(id);
     try {
       const payload: Record<string, unknown> = { id, limit: 100, offset: 0 };
       if (topic) payload.topic = topic;
+      if (focusMsgId) payload.around_message_id = focusMsgId;
       const data = await api.read<{
         chat: ChatRecord;
         messages: MessageRecord[];
@@ -556,8 +566,10 @@ export default function App() {
         nextOffset: data.next_offset ?? msgs.length,
       });
       setChatNoteDraft(data.chat.notes || "");
-      setChatScrolledUp(false);
-      setChatScrollGen((g) => g + 1);
+      if (!focusMsgId) {
+        setChatScrolledUp(false);
+        setChatScrollGen((g) => g + 1);
+      }
     } catch (ex) {
       if (seq === chatLoadSeqRef.current) setErr(errorMessage(ex));
     }
@@ -625,10 +637,11 @@ export default function App() {
   );
 
   const navigateToChat = useCallback(
-    (id: string, topic = "", opts?: { note?: boolean; keepFilters?: boolean }) => {
+    (id: string, topic = "", opts?: { note?: boolean; keepFilters?: boolean; msgId?: string }) => {
       pushRoute({
         tab: "chats",
         chatId: id,
+        msgId: opts?.msgId,
         topic: topic || undefined,
         chatFilter: opts?.keepFilters ? chatFilter : "all",
         q: opts?.keepFilters ? chatQuery : undefined,
@@ -671,12 +684,51 @@ export default function App() {
     }
     setChatMembersState(null);
     if (route.chatId) {
-      void loadChatById(route.chatId, route.topic || "", true);
+      void loadChatById(route.chatId, route.topic || "", true, route.msgId || "");
     } else {
       setOpenForumChat(null);
       setForumTopics([]);
     }
-  }, [signedIn, route.tab, route.chatId, route.topic, route.members, route.mq, memberQuery, chatFilter, chatQuery, loadChatById, loadChatMembers, replaceRoute]);
+  }, [signedIn, route.tab, route.chatId, route.topic, route.msgId, route.members, route.mq, memberQuery, chatFilter, chatQuery, loadChatById, loadChatMembers, replaceRoute]);
+
+  // Deep-link jump & highlight pulse for #/chats/<id>?msg=<msgId>.
+  useEffect(() => {
+    if (!signedIn || route.tab !== "chats" || !route.chatId || !route.msgId) {
+      lastJumpedMsgKeyRef.current = "";
+      return;
+    }
+    if (!selectedChat || selectedChat.chat.id !== route.chatId) return;
+    const targetId = route.msgId;
+    if (!selectedChat.messages.some((m) => m.id === targetId)) return;
+    const key = `${route.chatId}:${route.topic || ""}:${targetId}`;
+    if (lastJumpedMsgKeyRef.current === key) return;
+    lastJumpedMsgKeyRef.current = key;
+
+    let clearTimer: ReturnType<typeof setTimeout> | null = null;
+    const raf = requestAnimationFrame(() => {
+      const el = document.getElementById(`wire-msg-${targetId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      setHighlightedMsgId(targetId);
+      clearTimer = setTimeout(() => {
+        setHighlightedMsgId((cur) => (cur === targetId ? "" : cur));
+      }, 2600);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (clearTimer) clearTimeout(clearTimer);
+    };
+  }, [signedIn, route.tab, route.chatId, route.topic, route.msgId, selectedChat]);
+
+  // Global Cmd+K / Ctrl+K shortcut to open Global Search from any view.
+  useEffect(() => {
+    if (!signedIn) return;
+    return registerGlobalSearchShortcut(() => {
+      pushRoute({ tab: "search" });
+      setSearchFocusTick((n) => n + 1);
+    });
+  }, [signedIn, pushRoute]);
 
   // URL-driven Contacts modal state (deep-linkable #/contacts/:id + Back closes modal).
   useEffect(() => {
@@ -742,7 +794,7 @@ export default function App() {
       if (route.chatId && route.members) {
         void loadChatMembers(route.chatId, memberQuery);
       } else if (route.chatId) {
-        void loadChatById(route.chatId, route.topic || "", true);
+        void loadChatById(route.chatId, route.topic || "", true, route.msgId || "");
       } else if (selectedChatId) {
         void loadChatById(selectedChatId, "", false);
       }
@@ -756,6 +808,7 @@ export default function App() {
     route.tab,
     route.chatId,
     route.topic,
+    route.msgId,
     route.members,
     route.contactId,
     memberQuery,
@@ -768,6 +821,20 @@ export default function App() {
     loadContactById,
     loadMessages,
   ]);
+
+  // Lightweight throttled (5s) background refresh when returning to the Wire tab from Telegram Web.
+  useEffect(() => {
+    if (!signedIn) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastVisRefreshRef.current < 5000) return;
+      lastVisRefreshRef.current = now;
+      refreshActiveMirrorView();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [signedIn, refreshActiveMirrorView]);
 
   const triggerTelegramSync = useCallback(
     async (target: TelegramSyncTarget) => {
@@ -858,15 +925,19 @@ export default function App() {
     [route, telegramVariant, selectedChat, openForumChat, forumTopics, chatMembersState, selectedContact],
   );
 
-  // Restore Overview global search results when arriving via deep link or Back/Forward (#/?index=...&q=...).
+  // Restore Overview Quick Global Search results when arriving via deep link or Back/Forward (#/?q=...).
   useEffect(() => {
     if (!signedIn || route.tab !== "overview" || !route.q) return;
     let active = true;
     setSearching(true);
     void api
-      .search(route.index || "messages", route.q, 25)
+      .read<GlobalSearchResponse>("search.global", {
+        query: route.q,
+        types: quickSearchType ? [quickSearchType] : [],
+        limit: 8,
+      })
       .then((res) => {
-        if (active) setSearchResults(res.hits || res.results || []);
+        if (active) setQuickSearchData(res);
       })
       .catch((ex) => {
         if (active) setErr(errorMessage(ex));
@@ -877,7 +948,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [signedIn, route.tab, route.index, route.q]);
+  }, [signedIn, route.tab, route.q, quickSearchType]);
 
   // Live debounced search for Chats (+ replaceState URL sync so search queries are linkable without spamming history).
   useEffect(() => {
@@ -958,25 +1029,33 @@ export default function App() {
     );
   }
 
-  const runGlobalSearch = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = searchQuery.trim();
+  const executeQuickSearch = async (queryText: string, typeFilter: GlobalSearchEntityType) => {
+    const trimmed = queryText.trim();
     if (!trimmed) {
-      setSearchResults(null);
-      pushRoute({ tab: "overview", index: searchIndex });
+      setQuickSearchData(null);
+      pushRoute({ tab: "overview" });
       return;
     }
-    pushRoute({ tab: "overview", index: searchIndex, q: trimmed });
+    pushRoute({ tab: "overview", q: trimmed });
     setSearching(true);
     setErr("");
     try {
-      const res = await api.search(searchIndex, searchQuery.trim(), 25);
-      setSearchResults(res.hits || res.results || []);
+      const res = await api.read<GlobalSearchResponse>("search.global", {
+        query: trimmed,
+        types: typeFilter ? [typeFilter] : [],
+        limit: 8,
+      });
+      setQuickSearchData(res);
     } catch (ex) {
       setErr(errorMessage(ex));
     } finally {
       setSearching(false);
     }
+  };
+
+  const runGlobalSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    await executeQuickSearch(searchQuery, quickSearchType);
   };
 
   const loadOlderMessages = async () => {
@@ -1148,6 +1227,7 @@ export default function App() {
 
   const navItems: { id: Tab; label: string; icon: typeof Activity }[] = [
     { id: "overview", label: "Overview", icon: Activity },
+    { id: "search", label: "Search", icon: Search },
     { id: "chats", label: "Chats", icon: MessagesSquare },
     { id: "contacts", label: "Contacts", icon: Users },
     { id: "messages", label: "Messages", icon: MessageSquare },
@@ -1166,7 +1246,12 @@ export default function App() {
           : route.topic || selectedChat?.activeTopic
             ? "forum_topics"
             : "chats"
-        : tab === "overview" || tab === "contacts" || tab === "messages" || tab === "import" || tab === "connect"
+        : tab === "overview" ||
+            tab === "search" ||
+            tab === "contacts" ||
+            tab === "messages" ||
+            tab === "import" ||
+            tab === "connect"
           ? tab
           : "overview";
 
@@ -1419,6 +1504,23 @@ export default function App() {
                 <span className="max-w-[180px] truncate">{syncBadge.summary}</span>
               </span>
             )}
+            {tab !== "search" && (
+              <button
+                type="button"
+                onClick={() => {
+                  pushRoute({ tab: "search" });
+                  setSearchFocusTick((n) => n + 1);
+                }}
+                title="Global Search (⌘K / Ctrl+K)"
+                className="pc-btn pc-btn--secondary pc-btn--sm shrink-0"
+              >
+                <Search size={14} />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--pc-surface-subtle)] border border-[var(--pc-border)] text-[var(--pc-text-muted)]">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
             <a
               href={mirrorTelegramTarget.url}
               target="_blank"
@@ -1513,35 +1615,32 @@ export default function App() {
                   </button>
                 </section>
 
-                {/* Full-Text Search (FTS5) */}
+                {/* Quick Global Search */}
                 <section className="pc-card p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
-                        <span>Full-Text Search (FTS5)</span>
+                        <span>Quick Global Search</span>
                         <Help topic="search" />
                       </h2>
                       <p className="text-xs text-[var(--pc-text-muted)] m-0 mt-0.5">
-                        Instant local search across captured messages, chats, and contacts.
+                        Instant ranked search across messages, chats, contacts, and private notes.
                       </p>
                     </div>
-                    <div className="pc-seg" role="tablist" aria-label="Search index">
-                      {(["messages", "chats", "contacts"] as const).map((idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          role="tab"
-                          aria-selected={searchIndex === idx}
-                          className="pc-seg-item capitalize"
-                          onClick={() => {
-                            setSearchIndex(idx);
-                            setSearchResults(null);
-                          }}
-                        >
-                          {idx}
-                        </button>
-                      ))}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushRoute({
+                          tab: "search",
+                          q: searchQuery.trim() || undefined,
+                          searchType: quickSearchType,
+                        });
+                        setSearchFocusTick((n) => n + 1);
+                      }}
+                      className="pc-btn pc-btn--ghost pc-btn--sm text-xs text-[var(--pc-accent)]"
+                    >
+                      Open faceted search (⌘K) →
+                    </button>
                   </div>
 
                   <form onSubmit={runGlobalSearch} className="flex gap-2">
@@ -1554,7 +1653,7 @@ export default function App() {
                         type="search"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={`Search ${searchIndex}…`}
+                        placeholder='Search messages, chats, contacts… e.g. "release" from:ada has:note'
                         className="pc-input !pl-9"
                       />
                     </div>
@@ -1563,28 +1662,106 @@ export default function App() {
                     </button>
                   </form>
 
-                  {searchResults !== null && (
+                  {/* Clickable type-facet pills */}
+                  {quickSearchData && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const typeBuckets = quickSearchData.facets?.types || [];
+                        const allCount = typeBuckets.reduce((acc, b) => acc + b.count, 0);
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickSearchType("");
+                                void executeQuickSearch(searchQuery, "");
+                              }}
+                              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                                quickSearchType === ""
+                                  ? "bg-[var(--pc-accent)] text-[var(--pc-accent-text)] border-[var(--pc-accent)]"
+                                  : "bg-[var(--pc-surface)] text-[var(--pc-text)] border-[var(--pc-border-strong)] hover:bg-[var(--pc-surface-subtle)]"
+                              }`}
+                            >
+                              All ({allCount.toLocaleString()})
+                            </button>
+                            {typeBuckets.map((b) => {
+                              const val = b.value as GlobalSearchEntityType;
+                              const active = quickSearchType === val;
+                              return (
+                                <button
+                                  key={b.value}
+                                  type="button"
+                                  onClick={() => {
+                                    const next = active ? "" : val;
+                                    setQuickSearchType(next);
+                                    void executeQuickSearch(searchQuery, next);
+                                  }}
+                                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                                    active
+                                      ? "bg-[var(--pc-accent)] text-[var(--pc-accent-text)] border-[var(--pc-accent)]"
+                                      : "bg-[var(--pc-surface)] text-[var(--pc-text)] border-[var(--pc-border-strong)] hover:bg-[var(--pc-surface-subtle)]"
+                                  }`}
+                                >
+                                  {b.label} ({b.count.toLocaleString()})
+                                </button>
+                              );
+                            })}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {quickSearchData !== null && (
                     <div className="space-y-2 pt-1">
                       <p className="text-xs text-[var(--pc-text-muted)] m-0">
-                        {searchResults.length} result{searchResults.length === 1 ? "" : "s"} in{" "}
-                        <span className="font-mono">{searchIndex}</span>
+                        {quickSearchData.total.toLocaleString()} result{quickSearchData.total === 1 ? "" : "s"} in{" "}
+                        {quickSearchData.took_ms} ms
                       </p>
-                      {searchResults.length === 0 ? (
+                      {quickSearchData.hits.length === 0 ? (
                         <p className="text-sm text-[var(--pc-text-muted)] py-3 m-0">No matches found.</p>
                       ) : (
                         <div className="divide-y divide-[var(--pc-border)] border border-[var(--pc-border)] rounded-lg overflow-hidden">
-                          {searchResults.map((hit) => (
+                          {quickSearchData.hits.map((hit) => (
                             <div
-                              key={hit.id}
+                              key={`${hit.type}:${hit.id}`}
                               className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-[var(--pc-surface)] hover:bg-[var(--pc-surface-subtle)]"
                             >
-                              <div className="min-w-0">
-                                <p className="text-sm m-0 truncate">{hit.excerpt || hit.snippet || hit.id}</p>
-                                <p className="text-[11px] font-mono text-[var(--pc-text-muted)] m-0 mt-0.5">
-                                  id: {hit.id}
-                                </p>
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="pc-chip pc-chip--neutral !text-[10px] uppercase">
+                                    {hit.type}
+                                  </span>
+                                  <span className="text-sm font-medium text-[var(--pc-text)] truncate">
+                                    <HighlightedText text={hit.title} terms={quickSearchData.highlight_terms || []} />
+                                  </span>
+                                  {hit.type === "message" && hit.topic_name && (
+                                    <span className="pc-chip pc-chip--neutral !text-[10px]"># {hit.topic_name}</span>
+                                  )}
+                                  {hit.subtitle && (
+                                    <span className="text-xs text-[var(--pc-text-muted)] truncate">
+                                      {hit.subtitle}
+                                    </span>
+                                  )}
+                                </div>
+                                {hit.snippet && (
+                                  <p className="text-xs text-[var(--pc-text-muted)] m-0 line-clamp-2">
+                                    <HighlightedText text={hit.snippet} terms={quickSearchData.highlight_terms || []} />
+                                  </p>
+                                )}
                               </div>
-                              {searchIndex === "chats" && (
+                              {hit.type === "message" && hit.chat_id && (
+                                <button
+                                  type="button"
+                                  className="pc-btn pc-btn--secondary pc-btn--sm"
+                                  onClick={() =>
+                                    navigateToChat(hit.chat_id!, hit.topic_name || "", { msgId: hit.id })
+                                  }
+                                >
+                                  Open in chat
+                                </button>
+                              )}
+                              {hit.type === "chat" && (
                                 <button
                                   type="button"
                                   className="pc-btn pc-btn--secondary pc-btn--sm"
@@ -1593,7 +1770,7 @@ export default function App() {
                                   Open chat
                                 </button>
                               )}
-                              {searchIndex === "contacts" && (
+                              {hit.type === "contact" && (
                                 <button
                                   type="button"
                                   className="pc-btn pc-btn--secondary pc-btn--sm"
@@ -1604,6 +1781,23 @@ export default function App() {
                               )}
                             </div>
                           ))}
+                        </div>
+                      )}
+                      {quickSearchData.total > quickSearchData.hits.length && (
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              pushRoute({
+                                tab: "search",
+                                q: searchQuery.trim(),
+                                searchType: quickSearchType,
+                              })
+                            }
+                            className="pc-btn pc-btn--ghost pc-btn--sm text-xs text-[var(--pc-accent)]"
+                          >
+                            View all {quickSearchData.total.toLocaleString()} results in Global Search →
+                          </button>
                         </div>
                       )}
                     </div>
@@ -1671,6 +1865,16 @@ export default function App() {
                   )}
                 </section>
               </div>
+            )}
+
+            {/* GLOBAL SEARCH */}
+            {tab === "search" && (
+              <GlobalSearchView
+                hash={hash}
+                focusTick={searchFocusTick}
+                onOpenChat={(chatId, topic, msgId) => navigateToChat(chatId, topic || "", { msgId })}
+                onOpenContact={(contactId) => navigateToContact(contactId)}
+              />
             )}
 
             {/* CHATS (Unified Echo-style Split Master-Detail + Telegram Forum sub-list) */}
@@ -2313,11 +2517,13 @@ export default function App() {
 
                                 const bubble = (
                                   <div
+                                    id={`wire-msg-${m.id}`}
+                                    data-msg-id={m.id}
                                     className={`rounded-xl border px-3.5 py-2 text-sm shadow-2xs ${
                                       m.is_from_me
                                         ? "max-w-[78%] self-end rounded-tr-sm border-[var(--pc-accent)]/25 bg-[var(--pc-accent-soft)]"
                                         : "min-w-0 rounded-tl-sm border-[var(--pc-border)] bg-[var(--pc-surface)]"
-                                    }`}
+                                    }${highlightedMsgId === m.id ? " wire-msg-highlight" : ""}`}
                                   >
                                     {(showSender || (m.topic_name && !selectedChat.activeTopic)) && (
                                       <div className="flex items-center gap-2 flex-wrap mb-0.5">
@@ -2606,7 +2812,7 @@ export default function App() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <button
                               type="button"
-                              onClick={() => navigateToChat(m.chat_id, m.topic_name || "")}
+                              onClick={() => navigateToChat(m.chat_id, m.topic_name || "", { msgId: m.id })}
                               className="pc-chip pc-chip--accent border-0 cursor-pointer"
                             >
                               {m.chat_title || "Chat"}
@@ -3171,7 +3377,7 @@ export default function App() {
                         <button
                           type="button"
                           className="font-medium text-[var(--pc-accent)] bg-transparent border-0 p-0 cursor-pointer"
-                          onClick={() => navigateToChat(m.chat_id, m.topic_name || "")}
+                          onClick={() => navigateToChat(m.chat_id, m.topic_name || "", { msgId: m.id })}
                         >
                           Open chat{m.topic_name ? ` (# ${m.topic_name})` : ""}
                         </button>

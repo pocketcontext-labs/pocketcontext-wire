@@ -3,12 +3,76 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { dataUriToBlobUrl } from "./kit";
-import { api } from "./api";
+import { api, type GlobalSearchResponse } from "./api";
 import App from "./App";
+import GlobalSearchView, { HighlightedText } from "./GlobalSearchView";
 import Help from "./Help";
+import { buildHash, parseRoute } from "./route";
 
 const SAMPLE_PNG_DATA_URI =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+const MOCK_GLOBAL_SEARCH: GlobalSearchResponse = {
+  query: "faceted search",
+  took_ms: 4,
+  total: 2,
+  has_more: false,
+  highlight_terms: ["faceted", "search"],
+  hits: [
+    {
+      type: "message",
+      id: "msg_42",
+      title: "PocketContext Builders",
+      subtitle: "Ada Lovelace · # Releases",
+      snippet: "Shipping faceted search with Drop v2 today!",
+      timestamp: "2026-12-27T14:15:00Z",
+      score: 120,
+      matched_fields: ["body"],
+      chat_id: "chat_1",
+      chat_title: "PocketContext Builders",
+      chat_type: "group",
+      topic_name: "Releases",
+      sender_name: "Ada Lovelace",
+      has_media: true,
+      media_type: "photo",
+      is_from_me: false,
+      has_note: false,
+      message_count: 0,
+    },
+    {
+      type: "contact",
+      id: "contact_7",
+      title: "Ada Lovelace",
+      subtitle: "@ada_l",
+      snippet: "Working on faceted search launch",
+      timestamp: "2026-12-27T14:15:00Z",
+      score: 80,
+      matched_fields: ["notes"],
+      has_media: false,
+      is_from_me: false,
+      has_note: true,
+      message_count: 0,
+    },
+  ],
+  facets: {
+    types: [
+      { value: "message", label: "Messages", count: 1 },
+      { value: "chat", label: "Chats", count: 0 },
+      { value: "contact", label: "Contacts", count: 1 },
+    ],
+    dates: [
+      { value: "7d", label: "Last 7 days", count: 2 },
+      { value: "30d", label: "Last 30 days", count: 2 },
+      { value: "90d", label: "Last 90 days", count: 2 },
+      { value: "365d", label: "Last year", count: 2 },
+    ],
+    attributes: {
+      with_notes: 1,
+      with_media: 1,
+      from_me: 0,
+    },
+  },
+};
 
 describe("PocketContext Wire UI invariants", () => {
   beforeEach(() => {
@@ -22,6 +86,9 @@ describe("PocketContext Wire UI invariants", () => {
           recent_chats: [],
           recent_runs: [],
         } as never;
+      }
+      if (op === "search.global") {
+        return MOCK_GLOBAL_SEARCH as never;
       }
       if (op === "chat.list" || op === "contact.list" || op === "message.list" || op === "token.list") {
         return { items: [] } as never;
@@ -48,21 +115,96 @@ describe("PocketContext Wire UI invariants", () => {
     expect(hasInlineScript).toBe(false);
   });
 
-  it("renders the Stock Apps collapsible left <aside> sidebar and Help component cleanly", async () => {
+  it("renders the Stock Apps collapsible left <aside> sidebar, Search nav item, Search ⌘K topbar button, and Help component cleanly", async () => {
     const { container } = render(<App />);
 
     await waitFor(() => {
       expect(container.querySelector("aside")).not.toBeNull();
     });
 
+    // Verify Search is #2 in Primary navigation right after Overview.
+    const navButtons = Array.from(container.querySelectorAll('nav[aria-label="Primary navigation"] button'));
+    expect(navButtons.length).toBeGreaterThanOrEqual(2);
+    expect(navButtons[0].textContent?.trim()).toBe("Overview");
+    expect(navButtons[1].textContent?.trim()).toBe("Search");
+
+    // Verify topbar Search ⌘K button is visible outside Search view and navigates to #/search.
+    const topbarSearchBtn = screen.getByTitle(/Global Search \(⌘K/i);
+    expect(topbarSearchBtn).toBeTruthy();
+    expect(topbarSearchBtn.textContent).toContain("⌘K");
+
     const helpBtn = screen.getByRole("button", { name: /what is overview/i });
     fireEvent.click(helpBtn);
     expect(screen.getByText(/Learn more in Guide/i)).toBeTruthy();
+
+    // Clicking Search ⌘K opens Search tab and hides the topbar Search ⌘K button.
+    fireEvent.click(topbarSearchBtn);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/search");
+      expect(screen.queryByTitle(/Global Search \(⌘K/i)).toBeNull();
+    });
 
     const { unmount } = render(<Help topic="chats" />);
     const chatsHelpBtn = screen.getByRole("button", { name: /how does the chats view work/i });
     fireEvent.click(chatsHelpBtn);
     expect(screen.getAllByText(/Learn more in Guide/i).length).toBeGreaterThanOrEqual(2);
     unmount();
+  });
+
+  it("renders GlobalSearchView with <mark> highlighted snippets, facets, and message deep-link jump", async () => {
+    const onOpenChat = vi.fn();
+    const onOpenContact = vi.fn();
+
+    const { container } = render(
+      <GlobalSearchView
+        hash="#/search?q=faceted%20search"
+        onOpenChat={onOpenChat}
+        onOpenContact={onOpenContact}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Found/i)).toBeTruthy();
+      expect(screen.getByText("Jump to Message")).toBeTruthy();
+    });
+
+    const marks = Array.from(container.querySelectorAll("mark")).map((m) => m.textContent?.toLowerCase());
+    expect(marks).toContain("faceted");
+    expect(marks).toContain("search");
+
+    fireEvent.click(screen.getByText("Jump to Message"));
+    expect(onOpenChat).toHaveBeenCalledWith("chat_1", "Releases", "msg_42");
+
+    // Direct HighlightedText sanity check (no HTML injection).
+    const { container: hContainer } = render(
+      <HighlightedText text="Check <b>raw</b> faceted search" terms={["faceted"]} />,
+    );
+    expect(hContainer.querySelector("b")).toBeNull();
+    expect(hContainer.querySelector("mark")?.textContent).toBe("faceted");
+  });
+
+  it("parses and builds #/search and #/chats/:id?msg=:msgId deep-link routes cleanly", () => {
+    const parsedSearch = parseRoute("#/search?q=drop%20v2&type=message&sort=newest&date=7d&notes=1&media=1&mine=1");
+    expect(parsedSearch.tab).toBe("search");
+    expect(parsedSearch.q).toBe("drop v2");
+    expect(parsedSearch.searchType).toBe("message");
+    expect(parsedSearch.searchSort).toBe("newest");
+    expect(parsedSearch.searchDate).toBe("7d");
+    expect(parsedSearch.withNotes).toBe(true);
+    expect(parsedSearch.withMedia).toBe(true);
+    expect(parsedSearch.fromMe).toBe(true);
+
+    const rebuiltSearch = buildHash(parsedSearch);
+    expect(rebuiltSearch).toBe("#/search?q=drop+v2&type=message&sort=newest&date=7d&notes=1&media=1&mine=1");
+
+    const parsedChatMsg = parseRoute("#/chats/chat_1/topic/Releases?msg=msg_42");
+    expect(parsedChatMsg.tab).toBe("chats");
+    expect(parsedChatMsg.chatId).toBe("chat_1");
+    expect(parsedChatMsg.topic).toBe("Releases");
+    expect(parsedChatMsg.msgId).toBe("msg_42");
+
+    expect(buildHash({ tab: "chats", chatId: "chat_1", topic: "Releases", msgId: "msg_42" })).toBe(
+      "#/chats/chat_1/topic/Releases?msg=msg_42",
+    );
   });
 });

@@ -75,6 +75,9 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 		}
 		return map[string]any{"items": items, "limit": limit, "offset": offset}, nil
 
+	case "search.global":
+		return runGlobalSearch(app, input)
+
 	case "chat.get":
 		id := strings.TrimSpace(stringArg(input, "id"))
 		if id == "" {
@@ -86,7 +89,21 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 		}
 		limit, offset := pageBounds(input, 100, 500)
 		topic := strings.TrimSpace(stringArg(input, "topic"))
-		msgs, hasMore, err := listChatMessagesChronological(app, id, topic, limit, offset)
+		aroundMsgID := strings.TrimSpace(stringArg(input, "around_message_id"))
+		if aroundMsgID == "" {
+			aroundMsgID = strings.TrimSpace(stringArg(input, "focus_message_id"))
+		}
+		var (
+			msgs       []map[string]any
+			hasMore    bool
+			nextOffset int
+		)
+		if aroundMsgID != "" && offset == 0 {
+			msgs, hasMore, nextOffset, err = listChatMessagesAround(app, id, topic, aroundMsgID, limit)
+		} else {
+			msgs, hasMore, err = listChatMessagesChronological(app, id, topic, limit, offset)
+			nextOffset = offset + len(msgs)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +115,7 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 			"topics":         topics,
 			"sender_avatars": senderAvatars,
 			"has_more":       hasMore,
-			"next_offset":    offset + len(msgs),
+			"next_offset":    nextOffset,
 		}, nil
 
 	case "chat.members":
@@ -802,6 +819,61 @@ func listChatMessagesChronological(app core.App, chatID, topic string, limit, of
 		out = append(out, recordToMap(rec))
 	}
 	return out, hasMore, nil
+}
+
+// listChatMessagesAround ensures aroundMsgID is present in the returned
+// chronological message slice when deep-linking via #/chats/<id>?msg=<msgId>.
+func listChatMessagesAround(app core.App, chatID, topic, aroundMsgID string, limit int) ([]map[string]any, bool, int, error) {
+	params := dbx.Params{"cid": chatID}
+	whereSQL := "chat_id = {:cid}"
+	if topic != "" {
+		whereSQL += " AND lower(TRIM(COALESCE(topic_name, ''))) = lower(TRIM({:topic}))"
+		params["topic"] = topic
+	}
+	sql := `SELECT id FROM messages
+		WHERE ` + whereSQL + `
+		ORDER BY
+			CASE
+				WHEN TRIM(COALESCE(message_uid, '')) != '' AND TRIM(message_uid) NOT GLOB '*[^0-9]*'
+				THEN CAST(TRIM(message_uid) AS INTEGER)
+				ELSE 0
+			END DESC,
+			sent_at DESC,
+			created DESC`
+
+	var allIDs []struct {
+		ID string `db:"id"`
+	}
+	if err := app.DB().NewQuery(sql).Bind(params).All(&allIDs); err != nil {
+		return nil, false, 0, err
+	}
+
+	idx := -1
+	for i, row := range allIDs {
+		if row.ID == aroundMsgID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx < limit {
+		msgs, hasMore, err := listChatMessagesChronological(app, chatID, topic, limit, 0)
+		return msgs, hasMore, len(msgs), err
+	}
+
+	// If within 500 messages of latest, load from offset 0 through idx+20 so the
+	// user can still scroll seamlessly to latest; otherwise center a window around idx.
+	offset := 0
+	winLimit := idx + 20
+	if winLimit > 500 {
+		half := limit / 2
+		offset = idx - half
+		if offset < 0 {
+			offset = 0
+		}
+		winLimit = limit
+	}
+	msgs, hasMore, err := listChatMessagesChronological(app, chatID, topic, winLimit, offset)
+	return msgs, hasMore, offset + len(msgs), err
 }
 
 func listMessagesWithChats(app core.App, q, chatID string, limit, offset int) ([]map[string]any, error) {

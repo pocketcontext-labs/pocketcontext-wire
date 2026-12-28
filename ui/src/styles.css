@@ -397,4 +397,33 @@
     accent-color: var(--pc-accent);
     cursor: pointer;
   }
+
+  /* Deep-link message highlight pulse (?msg=<id>) */
+  @keyframes wire-msg-pulse {
+    0% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--pc-accent) 55%, transparent);
+      border-color: var(--pc-accent);
+      background-color: color-mix(in srgb, var(--pc-accent) 18%, var(--pc-surface));
+    }
+    35% {
+      box-shadow: 0 0 0 6px color-mix(in srgb, var(--pc-accent) 22%, transparent);
+      border-color: var(--pc-accent);
+      background-color: color-mix(in srgb, var(--pc-accent) 14%, var(--pc-surface));
+    }
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+    }
+  }
+
+  .wire-msg-highlight {
+    animation: wire-msg-pulse 2.4s ease-out;
+    border-color: var(--pc-accent) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wire-msg-highlight {
+      animation: none;
+      box-shadow: 0 0 0 2px var(--pc-accent);
+    }
+  }
 }

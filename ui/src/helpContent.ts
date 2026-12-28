@@ -33,11 +33,11 @@ export const helpContent: Record<HelpTopic, HelpEntry> = {
     section: "workspace",
   },
   search: {
-    name: "Full-Text Search",
-    question: "How does Full-Text Search work?",
-    what: "Instantly searches every word stored in your private archive across messages, chats, contacts, and your private notes.",
+    name: "Global Search",
+    question: "How does Global Search work?",
+    what: "Ranks matches across every captured Telegram message, chat, group topic, contact, and private note in one faceted workspace — press ⌘K (or Ctrl+K) from any page to jump straight here.",
     action:
-      "Choose Messages, Chats, or Contacts, type any word, person, or topic, and press Search to find matching items right away.",
+      'Use quotes for "exact phrases", -word to exclude terms, or operators like from:, chat:, type:message, has:note, has:media, and is:mine. Click any facet pill or timeframe on the left to narrow results, or click a message hit to jump directly to and highlight it in its chat.',
     section: "workspace",
   },
   ingest_runs: {

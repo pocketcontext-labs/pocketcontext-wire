@@ -222,8 +222,8 @@ func addMCPTool[I any](server *mcp.Server, api http.Handler, cfg *appconfig.Publ
 }
 
 type mcpWireReadInput struct {
-	Op    string         `json:"op" jsonschema:"workspace.info, stats.overview, chat.list, chat.get, contact.list, contact.get, message.list, ingest.runs, token.list, or settings.get"`
-	Input map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. id, query, company, limit, offset, include_sponsored)"`
+	Op    string         `json:"op" jsonschema:"workspace.info, stats.overview, search.global, chat.list, chat.get, chat.members, contact.list, contact.get, message.list, ingest.runs, token.list, or settings.get"`
+	Input map[string]any `json:"input,omitempty" jsonschema:"operation parameters (e.g. id, query, types, date, with_notes, with_media, from_me, sort, limit, offset)"`
 }
 
 type mcpWireWriteInput struct {
