@@ -19,7 +19,10 @@ import (
 	assets "github.com/pocketcontext-labs/pocketcontext-wire"
 )
 
-const portableBackupProjectStore = "wire.portable.project"
+const (
+	portableBackupProjectStore  = "wire.portable.project"
+	portableBackupLivePathStore = "wire.portable.livepath"
+)
 
 var (
 	uiDevMu  sync.RWMutex
@@ -41,6 +44,9 @@ func getUIDevURL() string {
 // Register wires all PocketContext Wire routes onto PocketBase.
 func Register(app core.App, ctx appserver.RegisterContext) error {
 	app.Store().Set(portableBackupProjectStore, ctx.Project)
+	if ctx.LivePath != "" {
+		app.Store().Set(portableBackupLivePathStore, ctx.LivePath)
+	}
 
 	uiFS, err := fs.Sub(assets.Assets, "ui/dist")
 	if err != nil {

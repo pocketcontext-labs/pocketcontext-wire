@@ -207,4 +207,46 @@ describe("PocketContext Wire UI invariants", () => {
       "#/chats/chat_1/topic/Releases?msg=msg_42",
     );
   });
+
+  it("opens the Backup & Restore modal from the sidebar Backup button with Download and Restore controls", async () => {
+    const downloadSpy = vi.spyOn(api, "downloadPortableBackup").mockResolvedValue(undefined);
+    const restoreSpy = vi.spyOn(api, "restorePortableBackup").mockResolvedValue({
+      ok: true,
+      app: "wire",
+      version: "0.4.2",
+      format: "drop-backup/v1",
+      total_rows: 12,
+      tables: { chats: 2, messages: 10 },
+    });
+
+    render(<App />);
+
+    const sidebarBackupBtn = await screen.findByRole("button", { name: /^backup$/i });
+    fireEvent.click(sidebarBackupBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: /backup & restore/i });
+    expect(dialog).toBeTruthy();
+
+    const downloadBtn = screen.getByRole("button", { name: /download portable backup/i });
+    expect(downloadBtn).toBeTruthy();
+    fireEvent.click(downloadBtn);
+    await waitFor(() => {
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const restoreBtn = screen.getByRole("button", { name: /restore backup/i }) as HTMLButtonElement;
+    expect(restoreBtn.disabled).toBe(true);
+
+    const fileInput = screen.getByLabelText(/portable backup archive/i) as HTMLInputElement;
+    const mockZip = new File([new Uint8Array([80, 75, 3, 4])], "wire-backup.zip", { type: "application/zip" });
+    fireEvent.change(fileInput, { target: { files: [mockZip] } });
+
+    expect(restoreBtn.disabled).toBe(false);
+    fireEvent.click(restoreBtn);
+
+    await waitFor(() => {
+      expect(restoreSpy).toHaveBeenCalledWith(mockZip);
+      expect(screen.getByText(/restored 12 records/i)).toBeTruthy();
+    });
+  });
 });

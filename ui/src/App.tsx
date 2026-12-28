@@ -46,6 +46,7 @@ import {
   type SyncRequestRecord,
 } from "./api";
 import Brand from "./Brand";
+import BackupRestoreModal from "./BackupRestoreModal";
 import GlobalSearchView, { HighlightedText } from "./GlobalSearchView";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
@@ -343,6 +344,7 @@ export default function App() {
   const chatFilter = route.chatFilter;
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [chats, setChats] = useState<ChatRecord[]>([]);
@@ -1294,14 +1296,18 @@ export default function App() {
       </nav>
 
       <div className="px-3 py-2.5 border-t border-[var(--pc-border)] flex items-center justify-between gap-1">
-        <a
-          href="/api/wire/portable-backup"
+        <button
+          type="button"
+          onClick={() => {
+            setBackupModalOpen(true);
+            setMobileMenu(false);
+          }}
           className="pc-btn pc-btn--ghost pc-btn--sm text-xs min-w-0 truncate"
-          title="Download Portable Backup"
+          title="Backup & Restore"
         >
           <Download size={14} />
           <span className="truncate">Backup</span>
-        </a>
+        </button>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
@@ -3183,6 +3189,24 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      <BackupRestoreModal
+        open={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={() => {
+          setSelectedChat(null);
+          setSelectedContact(null);
+          setOpenForumChat(null);
+          setForumTopics([]);
+          setChatMembersState(null);
+          setQuickSearchData(null);
+          void loadOverview().catch(() => {});
+          void loadChats().catch(() => {});
+          void loadContacts().catch(() => {});
+          void loadMessages().catch(() => {});
+          refreshActiveMirrorView();
+        }}
+      />
 
       {/* Image Lightbox */}
       {lightboxUrl && (

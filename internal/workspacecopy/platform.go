@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
+	"github.com/pocketcontext-labs/pocketcontext-core/mirror"
 	"github.com/pocketcontext-labs/pocketcontext-core/portablebackup"
 	"github.com/pocketcontext-labs/pocketcontext-wire/internal/buildinfo"
 )
@@ -252,6 +253,9 @@ func sanitizeLinksExportDB(ctx context.Context, dbPath string) error {
 		if err := portablebackup.ScrubPocketBaseAuthSnapshot(ctx, dbPath); err != nil {
 			return err
 		}
+	}
+	if err := mirror.ScrubTables(ctx, dbPath, "ingest_tokens", "sync_requests"); err != nil {
+		return err
 	}
 	db, err = openCopy(dbPath, false)
 	if err != nil {

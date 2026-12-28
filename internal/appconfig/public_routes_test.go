@@ -30,6 +30,7 @@ func TestPublicRouteAllowlistAndSecretIsolation(t *testing.T) {
 		{http.MethodPost, "/api/wire/agent-write"},
 		{http.MethodPost, "/api/wire/import-json"},
 		{http.MethodGet, "/api/wire/portable-backup"},
+		{http.MethodPost, "/api/wire/portable-restore"},
 		{http.MethodGet, "/api/ingest/ping"},
 		{http.MethodGet, "/api/ingest/enrichment-queue"},
 		{http.MethodGet, "/api/ingest/sync-backlog"},
@@ -60,6 +61,8 @@ func TestPublicRouteAllowlistAndSecretIsolation(t *testing.T) {
 		{http.MethodDelete, "/api/ingest/enrichment-queue"},
 		{http.MethodPost, "/api/ingest/sync-backlog"},
 		{http.MethodGet, "/api/ingest/sync-ack"},
+		{http.MethodGet, "/api/wire/portable-restore"},
+		{http.MethodDelete, "/api/wire/portable-restore"},
 	}
 	for _, tc := range blocked {
 		if cfg.Route(tc[0], tc[1]) {

@@ -228,6 +228,16 @@ export interface GlobalSearchResponse {
   facets: GlobalSearchFacets;
 }
 
+export interface PortableRestoreResult {
+  ok: boolean;
+  app: string;
+  version?: string;
+  format: string;
+  created_at?: string;
+  total_rows: number;
+  tables: Record<string, number>;
+}
+
 export function errorMessage(err: unknown): string {
   if (err && typeof err === "object") {
     const e = err as { response?: { message?: string }; message?: string };
@@ -330,5 +340,66 @@ export const api = {
       body: { index, query, limit },
       fetch: retryReadFetch,
     });
+  },
+  async downloadPortableBackup(): Promise<void> {
+    const headers: Record<string, string> = {};
+    if (pb.authStore.token) {
+      headers.Authorization = pb.authStore.token;
+    }
+    const res = await fetch("/api/wire/portable-backup", {
+      method: "GET",
+      headers,
+      credentials: "same-origin",
+    });
+    if (!res.ok) {
+      let msg = `Backup download failed (HTTP ${res.status})`;
+      try {
+        const data = (await res.json()) as { message?: string };
+        if (data?.message) msg = data.message;
+      } catch {
+        // keep HTTP status fallback
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const filename = match?.[1] || "pocketcontext-wire-backup.zip";
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  },
+  async restorePortableBackup(file: File): Promise<PortableRestoreResult> {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const headers: Record<string, string> = {};
+    if (pb.authStore.token) {
+      headers.Authorization = pb.authStore.token;
+    }
+    const res = await fetch("/api/wire/portable-restore", {
+      method: "POST",
+      headers,
+      body: form,
+      credentials: "same-origin",
+    });
+    let data: (PortableRestoreResult & { message?: string }) | null = null;
+    try {
+      data = (await res.json()) as PortableRestoreResult & { message?: string };
+    } catch {
+      // non-JSON response
+    }
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.message || `Restore failed (HTTP ${res.status})`);
+    }
+    return data;
   },
 };

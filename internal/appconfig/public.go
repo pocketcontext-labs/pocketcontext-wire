@@ -148,6 +148,7 @@ func (c *PublicConfig) Route(method, path string) bool {
 			"/api/wire/write",
 			"/api/wire/agent-write",
 			"/api/wire/import-json",
+			"/api/wire/portable-restore",
 			"/api/ingest/batch",
 			"/api/ingest/sync-ack":
 			return true
