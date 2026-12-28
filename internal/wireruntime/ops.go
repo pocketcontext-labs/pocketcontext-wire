@@ -89,6 +89,7 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 				"restore_path": "/api/wire/portable-restore",
 				"max_bytes":    maxPortableRestoreBytes,
 			},
+			"extension": ExtensionMetadata(app),
 		}, nil
 
 	// Also return chat type breakdown & active token count for Overview cards.

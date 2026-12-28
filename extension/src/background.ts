@@ -3,7 +3,7 @@
 // opt-in full-speed ON/OFF Autopilot (walks Telegram sidebar newest -> oldest,
 // downloads chat & Forum topic history), and popup state API.
 
-import { startDevHotReloadPolling } from "./kit";
+import { buildIngestHeaders, startDevHotReloadPolling } from "./kit";
 import type {
   StructuredBatch,
   StructuredChat,
@@ -219,10 +219,9 @@ async function flushQueue(): Promise<{ ok: boolean; upserted: number; remaining:
     try {
       const resp = await fetch(`${settings.wireServerUrl}/api/ingest/batch`, {
         method: "POST",
-        headers: {
+        headers: buildIngestHeaders("X-Wire-Ingest-Token", settings.wireIngestToken, {
           "Content-Type": "application/json",
-          "X-Wire-Ingest-Token": settings.wireIngestToken,
-        },
+        }),
         body: JSON.stringify({
           source: "extension",
           surface: last.surface,
@@ -305,7 +304,7 @@ async function testConnection(): Promise<{ ok: boolean; label?: string; error?: 
   try {
     const resp = await fetch(`${settings.wireServerUrl}/api/ingest/ping`, {
       method: "GET",
-      headers: { "X-Wire-Ingest-Token": settings.wireIngestToken },
+      headers: buildIngestHeaders("X-Wire-Ingest-Token", settings.wireIngestToken),
       signal: controller.signal,
     });
     if (!resp.ok) {
@@ -510,7 +509,7 @@ async function fetchEnrichmentCounts(
     });
     const resp = await fetch(`${cfg.wireServerUrl}/api/ingest/enrichment-queue?${qs.toString()}`, {
       method: "GET",
-      headers: { "X-Wire-Ingest-Token": cfg.wireIngestToken },
+      headers: buildIngestHeaders("X-Wire-Ingest-Token", cfg.wireIngestToken),
       signal: controller.signal,
     });
     if (resp.status === 401) {
@@ -930,7 +929,7 @@ async function fetchSyncBacklog(waitSec: number): Promise<SyncBacklogItem[]> {
   try {
     const resp = await fetch(`${cfg.wireServerUrl}/api/ingest/sync-backlog?limit=5&wait=${clampedWait}`, {
       method: "GET",
-      headers: { "X-Wire-Ingest-Token": cfg.wireIngestToken },
+      headers: buildIngestHeaders("X-Wire-Ingest-Token", cfg.wireIngestToken),
       signal: controller.signal,
     });
     if (!resp.ok) return [];
@@ -951,10 +950,9 @@ async function ackSyncRequest(id: string, status: "claimed" | "done" | "failed",
   try {
     await fetch(`${cfg.wireServerUrl}/api/ingest/sync-ack`, {
       method: "POST",
-      headers: {
+      headers: buildIngestHeaders("X-Wire-Ingest-Token", cfg.wireIngestToken, {
         "Content-Type": "application/json",
-        "X-Wire-Ingest-Token": cfg.wireIngestToken,
-      },
+      }),
       body: JSON.stringify({ id, status, result_summary: resultSummary }),
       signal: controller.signal,
     });

@@ -17,6 +17,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 	assets "github.com/pocketcontext-labs/pocketcontext-wire"
+	"github.com/pocketcontext-labs/pocketcontext-wire/internal/buildinfo"
 )
 
 const (
@@ -57,6 +58,7 @@ func Register(app core.App, ctx appserver.RegisterContext) error {
 		registerAuthenticatedRoutes(e)
 		registerIngestRoutes(e)
 		registerPortableBackupRoute(e)
+		registerExtensionBundleRoute(e)
 		registerReaderRoutes(e, uiFS)
 		return e.Next()
 	})
@@ -129,6 +131,7 @@ func registerAuthenticatedRoutes(e *core.ServeEvent) {
 func registerIngestRoutes(e *core.ServeEvent) {
 	authorizeIngest := func(re *core.RequestEvent) (source string, tokenLabel string, ok bool) {
 		if re.Auth != nil && re.Auth.Collection().Name == "users" {
+			RecordExtensionVersion(re.App, re.Request.Header.Get(ExtensionVersionHeader), "owner-session")
 			return "owner", "owner-session", true
 		}
 		token := strings.TrimSpace(re.Request.Header.Get("X-Wire-Ingest-Token"))
@@ -139,6 +142,7 @@ func registerIngestRoutes(e *core.ServeEvent) {
 			}
 		}
 		if meta, valid := ValidateIngestToken(re.App, token); valid && meta != nil {
+			RecordExtensionVersion(re.App, re.Request.Header.Get(ExtensionVersionHeader), meta.Label)
 			return "extension", meta.Label, true
 		}
 		return "", "", false
@@ -151,10 +155,11 @@ func registerIngestRoutes(e *core.ServeEvent) {
 			return re.UnauthorizedError("Valid ingest token or owner session required.", nil)
 		}
 		return re.JSON(http.StatusOK, map[string]any{
-			"ok":     true,
-			"app":    "pocketcontext-wire",
-			"source": src,
-			"label":  label,
+			"ok":      true,
+			"app":     "pocketcontext-wire",
+			"version": buildinfo.Version,
+			"source":  src,
+			"label":   label,
 		})
 	})
 

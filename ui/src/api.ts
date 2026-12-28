@@ -1,5 +1,5 @@
 import PocketBase, { BaseAuthStore, LocalAuthStore, type RecordAuthResponse } from "pocketbase";
-import { retryReadFetch } from "./kit";
+import { retryReadFetch, type ExtensionSetupInfo } from "./kit";
 
 export const sessionKey = "pocketcontext.wire.reader.auth";
 export const ACCOUNT_EMAIL = "account@local.invalid";
@@ -228,6 +228,20 @@ export interface GlobalSearchResponse {
   facets: GlobalSearchFacets;
 }
 
+export interface WorkspaceInfo {
+  app?: string;
+  display_name?: string;
+  version?: string;
+  commit?: string;
+  drop_domain?: string;
+  drop_app_manage_url?: string;
+  drop_app_support_url?: string;
+  mcp_redirect_exceptions?: string[];
+  telegram_variant?: string;
+  counts?: Record<string, number>;
+  extension?: ExtensionSetupInfo;
+}
+
 export interface PortableRestoreResult {
   ok: boolean;
   app: string;
@@ -370,6 +384,43 @@ export const api = {
       const a = document.createElement("a");
       a.href = url;
       a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  },
+  async downloadExtensionZip(filename?: string): Promise<void> {
+    const headers: Record<string, string> = {};
+    if (pb.authStore.token) {
+      headers.Authorization = pb.authStore.token;
+    }
+    const res = await fetch("/api/wire/extension.zip", {
+      method: "GET",
+      headers,
+      credentials: "same-origin",
+    });
+    if (!res.ok) {
+      let msg = `Extension download failed (HTTP ${res.status})`;
+      try {
+        const data = (await res.json()) as { message?: string };
+        if (data?.message) msg = data.message;
+      } catch {
+        // keep HTTP status fallback
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disposition);
+    const resolvedName = match?.[1] || filename || "pocketcontext-wire-extension.zip";
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = resolvedName;
       a.style.display = "none";
       document.body.appendChild(a);
       a.click();

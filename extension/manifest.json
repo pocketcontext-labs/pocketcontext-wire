@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PocketContext Wire",
-  "version": "0.2.1",
+  "version": "0.7.0",
   "description": "Personal passive Telegram Web observer with opt-in read-only Autopilot that streams chats, channels, contacts, and messages to your private PocketContext Wire server.",
   "permissions": [
     "storage",

@@ -4,10 +4,10 @@ package assets
 
 import "embed"
 
-// Assets holds the SQL configuration and built reader.
-// Build the reader (ui/dist) before compiling.
+// Assets holds the SQL configuration, built reader, and embedded extension bundle.
+// Build the reader (ui/dist) and extension (extension/bundle) before compiling.
 //
-//go:embed server.json ui/dist
+//go:embed server.json ui/dist extension/bundle
 var Assets embed.FS
 
 // Skill is the agent skill template that `pocketcontext-wire skill` installs with this

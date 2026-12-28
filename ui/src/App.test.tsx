@@ -249,4 +249,56 @@ describe("PocketContext Wire UI invariants", () => {
       expect(screen.getByText(/restored 12 records/i)).toBeTruthy();
     });
   });
+
+  it("renders ExtensionSetupCard in Chrome & MCP tab and shows update indicator on Connect nav item", async () => {
+    const extDownloadSpy = vi.spyOn(api, "downloadExtensionZip").mockResolvedValue(undefined);
+    vi.spyOn(api, "read").mockImplementation(async (op: string) => {
+      if (op === "workspace.info") {
+        return {
+          version: "0.7.0",
+          extension: {
+            app_version: "0.7.0",
+            download_path: "/api/wire/extension.zip",
+            embedded_available: true,
+            embedded_sha256: "abc123",
+            embedded_size_bytes: 12345,
+            github_repo: "pocketcontext-labs/pocketcontext-wire",
+            github_release_tag: "v0.7.0",
+            github_zip_url:
+              "https://github.com/pocketcontext-labs/pocketcontext-wire/releases/download/v0.7.0/pocketcontext-wire-extension-v0.7.0.zip",
+            github_sha256_url:
+              "https://github.com/pocketcontext-labs/pocketcontext-wire/releases/download/v0.7.0/pocketcontext-wire-extension-v0.7.0.zip.sha256",
+            install_dir: "~/.pocketcontext/extensions/pocketcontext-wire",
+            last_seen_version: "0.6.0",
+            update_available: true,
+          },
+        } as never;
+      }
+      if (op === "stats.overview") {
+        return { counts: { chats: 0, messages: 0, contacts: 0, ingest_runs: 0 }, recent_runs: [] } as never;
+      }
+      if (op === "token.list") {
+        return { items: [] } as never;
+      }
+      return {} as never;
+    });
+
+    window.location.hash = "#/connect";
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTitle(/chrome extension update available/i)).toBeTruthy();
+      expect(screen.getByText(/extension update available \(v0\.6\.0 → v0\.7\.0\)/i)).toBeTruthy();
+    });
+
+    expect(screen.getByRole("button", { name: /copy agent prompt/i })).toBeTruthy();
+    const downloadLink = screen.getByRole("link", { name: /download \.zip/i }) as HTMLAnchorElement;
+    expect(downloadLink.href).toContain("pocketcontext-wire-extension-v0.7.0.zip");
+
+    const serverFallbackBtn = screen.getByRole("button", { name: /or download from this server/i });
+    fireEvent.click(serverFallbackBtn);
+    await waitFor(() => {
+      expect(extDownloadSpy).toHaveBeenCalledWith("pocketcontext-wire-extension-v0.7.0.zip");
+    });
+  });
 });

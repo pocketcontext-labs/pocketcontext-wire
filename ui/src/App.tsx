@@ -44,9 +44,11 @@ import {
   type IngestTokenMeta,
   type MessageRecord,
   type SyncRequestRecord,
+  type WorkspaceInfo,
 } from "./api";
 import Brand from "./Brand";
 import BackupRestoreModal from "./BackupRestoreModal";
+import ExtensionSetupCard from "./ExtensionSetupCard";
 import GlobalSearchView, { HighlightedText } from "./GlobalSearchView";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
@@ -347,6 +349,7 @@ export default function App() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
   const [chats, setChats] = useState<ChatRecord[]>([]);
   const [chatQuery, setChatQuery] = useState(() => (route.tab === "chats" ? route.q || "" : ""));
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
@@ -762,24 +765,28 @@ export default function App() {
     return () => clearTimeout(t);
   }, [signedIn, tab, hash]);
 
+  const loadWorkspaceInfo = useCallback(async () => {
+    const info = await api.read<WorkspaceInfo>("workspace.info");
+    setWorkspaceInfo(info);
+    if (info?.telegram_variant === "k" || info?.telegram_variant === "a") {
+      setTelegramVariant(info.telegram_variant);
+    }
+  }, []);
+
   useEffect(() => {
     if (!signedIn) return;
     setErr("");
     if (tab === "overview") void loadOverview().catch((e) => setErr(errorMessage(e)));
-    else if (tab === "connect") void loadTokens().catch((e) => setErr(errorMessage(e)));
-  }, [signedIn, tab, loadOverview, loadTokens]);
+    else if (tab === "connect") {
+      void loadTokens().catch((e) => setErr(errorMessage(e)));
+      void loadWorkspaceInfo().catch(() => {});
+    }
+  }, [signedIn, tab, loadOverview, loadTokens, loadWorkspaceInfo]);
 
   useEffect(() => {
     if (!signedIn) return;
-    void api
-      .read<{ telegram_variant?: string }>("workspace.info")
-      .then((info) => {
-        if (info?.telegram_variant === "k" || info?.telegram_variant === "a") {
-          setTelegramVariant(info.telegram_variant);
-        }
-      })
-      .catch(() => {});
-  }, [signedIn]);
+    void loadWorkspaceInfo().catch(() => {});
+  }, [signedIn, loadWorkspaceInfo]);
 
   useEffect(() => {
     return () => {
@@ -1290,6 +1297,15 @@ export default function App() {
             >
               <Icon className="h-4 w-4 shrink-0" />
               <span className="truncate">{label}</span>
+              {id === "connect" && workspaceInfo?.extension?.update_available && (
+                <span
+                  className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--pc-warn-soft)] text-[var(--pc-warn)] shrink-0"
+                  title="Chrome extension update available"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--pc-warn)]" aria-hidden="true" />
+                  Update
+                </span>
+              )}
             </button>
           );
         })}
@@ -3030,30 +3046,7 @@ export default function App() {
                   )}
                 </section>
 
-                <section className="pc-card p-6 space-y-3">
-                  <h2 className="text-base font-semibold m-0 inline-flex items-center gap-1">
-                    <span>Chrome Extension Setup</span>
-                    <Help topic="autopilot" />
-                  </h2>
-                  <ol className="text-sm text-[var(--pc-text-muted)] space-y-2 pl-5 m-0 leading-relaxed">
-                    <li>
-                      Open <code>chrome://extensions</code> with <strong>Developer mode</strong> enabled.
-                    </li>
-                    <li>
-                      Click <strong>Load unpacked</strong> and select <code>extension/dist</code> from{" "}
-                      <code>pocketcontext-wire</code>.
-                    </li>
-                    <li>
-                      Click the PocketContext Wire icon, paste your Server URL (<code>{origin}</code>) and an active{" "}
-                      <code>wire_ing_…</code> token, then click <strong>Test connection</strong>.
-                    </li>
-                    <li>
-                      Use <code>https://web.telegram.org</code> normally for 100% passive capture, or optionally start
-                      read-only <strong>Autopilot</strong> from the extension popup (Start / Stop — skips
-                      already-synced chats automatically).
-                    </li>
-                  </ol>
-                </section>
+                <ExtensionSetupCard info={workspaceInfo?.extension} origin={origin} />
               </div>
             )}
 
