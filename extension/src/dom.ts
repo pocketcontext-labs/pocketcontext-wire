@@ -1,6 +1,8 @@
 // Strictly passive, read-only DOM extractor for Telegram Web (both Web K /k/ and Web A /a/).
 // NEVER mutates the DOM, NEVER triggers clicks/scrolling, and NEVER initiates network requests.
 
+import { extractCleanTextWithEmoji, parseLocaleNumericDate, stripLeakedIconTokens } from "./kit";
+
 export interface StructuredContact {
   telegram_id?: string;
   username?: string;
@@ -139,7 +141,13 @@ function extractTextWithEmojis(root: Element | null | undefined, skipSelector = 
   if (!root) return "";
   const maybeNodes = (root as unknown as { childNodes?: ArrayLike<Node> }).childNodes;
   if (!maybeNodes || maybeNodes.length === 0) {
-    return getText(root);
+    return stripLeakedIconTokens(getText(root));
+  }
+  if (!skipSelector) {
+    return extractCleanTextWithEmoji(root)
+      .replace(/\u00a0/g, " ")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
   }
   const parts: string[] = [];
   const walk = (node: Node) => {
@@ -151,6 +159,9 @@ function extractTextWithEmojis(root: Element | null | undefined, skipSelector = 
     const el = node as Element;
     if (skipSelector && matchesSelectorSafe(el, skipSelector)) return;
     const tag = (el.tagName || "").toUpperCase();
+    if (tag === "SVG" || tag === "STYLE" || tag === "SCRIPT" || tag === "NOSCRIPT") {
+      return;
+    }
     if (tag === "BR") {
       parts.push("\n");
       return;
@@ -171,8 +182,7 @@ function extractTextWithEmojis(root: Element | null | undefined, skipSelector = 
   for (let i = 0; i < maybeNodes.length; i++) {
     walk(maybeNodes[i]);
   }
-  return parts
-    .join("")
+  return stripLeakedIconTokens(parts.join(""))
     .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -379,21 +389,14 @@ export function parseTelegramDateAnchor(raw: string, nowMs = Date.now()): Date |
     return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0, 0);
   }
 
-  // Full date with 4-digit year (e.g. "Dec 12, 2025", "December 8, 2025", "15.12.2025")
+  // Numeric date (e.g. "15.12.2025", "27/12/2026", "12/07/2026") with anti-future-date guard.
+  const numericDate = parseLocaleNumericDate(s, "DMY", now);
+  if (numericDate) {
+    return new Date(numericDate.getFullYear(), numericDate.getMonth(), numericDate.getDate(), 12, 0, 0, 0);
+  }
+
+  // Full date with 4-digit year (e.g. "Dec 12, 2025", "December 8, 2025")
   if (/\d{4}/.test(s)) {
-    const dotDate = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
-    if (dotDate) {
-      const d = new Date(
-        Number.parseInt(dotDate[3], 10),
-        Number.parseInt(dotDate[2], 10) - 1,
-        Number.parseInt(dotDate[1], 10),
-        12,
-        0,
-        0,
-        0,
-      );
-      if (!Number.isNaN(d.getTime())) return d;
-    }
     const parsed = Date.parse(s);
     if (Number.isFinite(parsed)) {
       const d = new Date(parsed);

@@ -3,6 +3,7 @@
 // opt-in full-speed ON/OFF Autopilot (walks Telegram sidebar newest -> oldest,
 // downloads chat & Forum topic history), and popup state API.
 
+import { startDevHotReloadPolling } from "./kit";
 import type {
   StructuredBatch,
   StructuredChat,
@@ -1343,3 +1344,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   return false;
 });
+
+if (process.env.DEV_HOT_RELOAD === "1") {
+  startDevHotReloadPolling(
+    { bridgeUrl: "http://127.0.0.1:18999" },
+    { reloadExtension: () => chrome.runtime.reload() },
+  );
+}

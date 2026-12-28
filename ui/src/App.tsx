@@ -51,6 +51,7 @@ import { helpIds, PageExplainer } from "./HideHelp";
 import SignIn from "./SignIn";
 import { guideTopicFromHash, helpContent, type HelpTopic } from "./helpContent";
 import { showAllHelp } from "./helpPrefs";
+import { dataUriToBlobUrl } from "./kit";
 import { isSigninHash, oauthTargetFromHash } from "./oauthReturn";
 import { buildHash, parseRoute, type ChatFilter, type SearchIndex, type Tab, type WireRoute } from "./route";
 import {
@@ -191,41 +192,6 @@ function avatarPaletteFor(name: string): { bg: string; fg: string } {
     hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
   }
   return AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
-}
-
-const blobAvatarCache = new Map<string, string>();
-const MAX_BLOB_AVATAR_CACHE = 600;
-
-function dataUriToBlobUrl(dataUri?: string): string {
-  if (!dataUri || !dataUri.startsWith("data:image/")) return "";
-  const cached = blobAvatarCache.get(dataUri);
-  if (cached) return cached;
-  const comma = dataUri.indexOf(",");
-  if (comma === -1) return "";
-  const header = dataUri.slice(5, comma);
-  if (!header.endsWith(";base64")) return "";
-  const mime = header.slice(0, -";base64".length).toLowerCase();
-  if (mime !== "image/webp" && mime !== "image/jpeg" && mime !== "image/png") return "";
-  try {
-    const bin = atob(dataUri.slice(comma + 1));
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-    if (blobAvatarCache.size >= MAX_BLOB_AVATAR_CACHE) {
-      const oldestKey = blobAvatarCache.keys().next().value;
-      if (oldestKey) {
-        const oldestUrl = blobAvatarCache.get(oldestKey);
-        if (oldestUrl) URL.revokeObjectURL(oldestUrl);
-        blobAvatarCache.delete(oldestKey);
-      }
-    }
-    blobAvatarCache.set(dataUri, url);
-    return url;
-  } catch {
-    return "";
-  }
 }
 
 function ChatAvatar({ name, src, size = 44 }: { name: string; src?: string; size?: number }) {
@@ -1709,9 +1675,11 @@ export default function App() {
 
             {/* CHATS (Unified Echo-style Split Master-Detail + Telegram Forum sub-list) */}
             {tab === "chats" && (
-              <div className="space-y-3">
-                <PageExplainer id={helpIds.page("chats")} topic="chats" />
-                <div className="pc-card overflow-hidden flex flex-col lg:flex-row h-[calc(100dvh-6.25rem)] min-h-[520px]">
+              <div className="flex flex-col gap-3 h-[calc(100dvh-6.25rem)] min-h-[520px]">
+                <div className="shrink-0">
+                  <PageExplainer id={helpIds.page("chats")} topic="chats" />
+                </div>
+                <div className="pc-card overflow-hidden flex flex-col lg:flex-row flex-1 min-h-[360px]">
                 {/* Master List (Echo style + Telegram Forum sub-list drill-down) */}
                 <aside className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--pc-border)] flex flex-col max-h-[38dvh] lg:max-h-none bg-[var(--pc-surface)]">
                   {openForumChat ? (

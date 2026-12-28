@@ -1,5 +1,6 @@
 import type { AutopilotConfig, AutopilotState, EnrichmentKind } from "./autopilot";
 import type { WireSettings, WireStats } from "./background";
+import { derivePopupControls, safeRuntimeMessage } from "./kit";
 
 const enabledToggle = document.getElementById("enabledToggle") as HTMLInputElement;
 const enabledLabel = document.getElementById("enabledLabel") as HTMLSpanElement;
@@ -146,15 +147,26 @@ async function refreshTabDiag() {
   }
 }
 
-function updateSyncButton(configured: boolean, queuedItems: number, active: boolean) {
-  if (syncingNow) {
-    syncBtn.disabled = true;
-    syncBtn.textContent = "Syncing…";
-    return;
-  }
-  const hasQueued = queuedItems > 0;
-  syncBtn.disabled = !configured || !active || !hasQueued;
-  syncBtn.textContent = hasQueued ? `Sync now (${queuedItems})` : "Synced";
+function updateSyncButton(
+  configured: boolean,
+  queuedItems: number,
+  active: boolean,
+  autopilotRunning = false,
+  skipUnchanged = true,
+  lastError = "",
+) {
+  const controls = derivePopupControls({
+    active,
+    autopilotRunning,
+    skipUnchanged,
+    queuedCount: queuedItems,
+    syncingNow,
+    lastError,
+  });
+  apStartBtn.textContent = controls.primaryAutopilotLabel;
+  syncBtn.disabled = !configured || !active || controls.syncButtonDisabled;
+  syncBtn.textContent =
+    controls.syncButtonLabel === "Sync now" ? `Sync now (${queuedItems})` : controls.syncButtonLabel;
 }
 
 function renderState(res: {
@@ -187,7 +199,14 @@ function renderState(res: {
     settingsAutoChecked = true;
     if (!configured) setSettingsOpen(true);
   }
-  updateSyncButton(configured, queued, enabledToggle.checked);
+  updateSyncButton(
+    configured,
+    queued,
+    enabledToggle.checked,
+    res.autopilotState?.status === "running",
+    res.autopilotConfig?.skipUnchanged !== false,
+    res.stats.lastError || "",
+  );
   renderAutopilot(res.autopilotConfig, res.autopilotState, configured);
 
   if (!configured) {
@@ -202,16 +221,27 @@ function renderState(res: {
 }
 
 async function refresh() {
-  const res = await chrome.runtime.sendMessage({ type: "WIRE_GET_STATE" });
+  const res = await safeRuntimeMessage<{
+    settings: WireSettings;
+    stats: WireStats;
+    queueLength: number;
+    autopilotConfig?: AutopilotConfig;
+    autopilotState?: AutopilotState;
+    trackedCount?: number;
+  } | null>(chrome.runtime, { type: "WIRE_GET_STATE" }, null);
   if (res) renderState(res);
   await refreshTabDiag();
 }
 
 enabledToggle.addEventListener("change", async () => {
-  await chrome.runtime.sendMessage({
-    type: "WIRE_SET_CONFIG",
-    config: { wireEnabled: enabledToggle.checked },
-  });
+  await safeRuntimeMessage(
+    chrome.runtime,
+    {
+      type: "WIRE_SET_CONFIG",
+      config: { wireEnabled: enabledToggle.checked },
+    },
+    null,
+  );
   await refresh();
 });
 
@@ -227,10 +257,14 @@ saveBtn.addEventListener("click", async () => {
   const url = normalizeUrl(serverUrl.value);
   const token = ingestToken.value.trim();
   serverUrl.value = url;
-  await chrome.runtime.sendMessage({
-    type: "WIRE_SET_CONFIG",
-    config: { wireServerUrl: url, wireIngestToken: token },
-  });
+  await safeRuntimeMessage(
+    chrome.runtime,
+    {
+      type: "WIRE_SET_CONFIG",
+      config: { wireServerUrl: url, wireIngestToken: token },
+    },
+    null,
+  );
   setStatus("ok", "Settings saved.");
   if (url && token) setSettingsOpen(false);
   await refresh();
@@ -242,15 +276,23 @@ async function runConnectionTest() {
     const url = normalizeUrl(serverUrl.value);
     const token = ingestToken.value.trim();
     serverUrl.value = url;
-    await chrome.runtime.sendMessage({
-      type: "WIRE_SET_CONFIG",
-      config: { wireServerUrl: url, wireIngestToken: token },
-    });
+    await safeRuntimeMessage(
+      chrome.runtime,
+      {
+        type: "WIRE_SET_CONFIG",
+        config: { wireServerUrl: url, wireIngestToken: token },
+      },
+      null,
+    );
   }
-  const res = await chrome.runtime.sendMessage({ type: "WIRE_TEST_CONNECTION" });
+  const res = await safeRuntimeMessage<{ ok?: boolean; label?: string; error?: string } | null>(
+    chrome.runtime,
+    { type: "WIRE_TEST_CONNECTION" },
+    null,
+  );
   if (res?.ok) {
     setStatus("ok", `Connected to Wire (${res.label || "OK"}).`);
-    await chrome.runtime.sendMessage({ type: "WIRE_AUTOPILOT_REFRESH" });
+    await safeRuntimeMessage(chrome.runtime, { type: "WIRE_AUTOPILOT_REFRESH" }, null);
     await refresh();
   } else {
     setStatus("err", res?.error || "Connection failed.");
@@ -274,10 +316,16 @@ syncBtn.addEventListener("click", async () => {
   } catch {
     // ignore
   }
-  const res = await chrome.runtime.sendMessage({ type: "WIRE_FLUSH_NOW" });
+  const res = await safeRuntimeMessage<{
+    ok?: boolean;
+    batches?: number;
+    upserted?: number;
+    remaining?: number;
+    error?: string;
+  } | null>(chrome.runtime, { type: "WIRE_FLUSH_NOW" }, null);
   syncingNow = false;
   if (res?.ok) {
-    const batchTxt = res.batches > 1 ? ` in ${res.batches} batches` : "";
+    const batchTxt = (res.batches ?? 0) > 1 ? ` in ${res.batches} batches` : "";
     setStatus("ok", `Synced${batchTxt}! Upserted ${res.upserted} records (${res.remaining} remaining).`);
   } else {
     setStatus("err", res?.error || "Sync failed.");
@@ -286,7 +334,13 @@ syncBtn.addEventListener("click", async () => {
 });
 
 copyDiagBtn.addEventListener("click", async () => {
-  const state = await chrome.runtime.sendMessage({ type: "WIRE_GET_STATE" });
+  const state = await safeRuntimeMessage<{
+    queueLength?: number;
+    stats?: WireStats;
+    autopilotState?: AutopilotState;
+    autopilotConfig?: AutopilotConfig;
+    trackedCount?: number;
+  } | null>(chrome.runtime, { type: "WIRE_GET_STATE" }, null);
   const payload = {
     app: "pocketcontext-wire",
     queueLength: state?.queueLength ?? 0,
@@ -327,33 +381,49 @@ for (const kind of Object.keys(kindInputs) as EnrichmentKind[]) {
       }),
       [kind]: kindInputs[kind].checked,
     };
-    await chrome.runtime.sendMessage({
-      type: "WIRE_AUTOPILOT_SET_CONFIG",
-      config: { kinds: nextKinds },
-    });
+    await safeRuntimeMessage(
+      chrome.runtime,
+      {
+        type: "WIRE_AUTOPILOT_SET_CONFIG",
+        config: { kinds: nextKinds },
+      },
+      null,
+    );
     await refresh();
   });
 }
 
 apSkipUnreadToggle.addEventListener("change", async () => {
-  await chrome.runtime.sendMessage({
-    type: "WIRE_AUTOPILOT_SET_CONFIG",
-    config: { skipUnread: apSkipUnreadToggle.checked },
-  });
+  await safeRuntimeMessage(
+    chrome.runtime,
+    {
+      type: "WIRE_AUTOPILOT_SET_CONFIG",
+      config: { skipUnread: apSkipUnreadToggle.checked },
+    },
+    null,
+  );
   await refresh();
 });
 
 apSkipUnchangedToggle.addEventListener("change", async () => {
-  await chrome.runtime.sendMessage({
-    type: "WIRE_AUTOPILOT_SET_CONFIG",
-    config: { skipUnchanged: apSkipUnchangedToggle.checked },
-  });
+  await safeRuntimeMessage(
+    chrome.runtime,
+    {
+      type: "WIRE_AUTOPILOT_SET_CONFIG",
+      config: { skipUnchanged: apSkipUnchangedToggle.checked },
+    },
+    null,
+  );
   await refresh();
 });
 
 apRefreshBtn.addEventListener("click", async () => {
   apMessage.textContent = "Checking missing items on Wire server…";
-  const res = await chrome.runtime.sendMessage({ type: "WIRE_AUTOPILOT_REFRESH" });
+  const res = await safeRuntimeMessage<{ ok?: boolean; error?: string } | null>(
+    chrome.runtime,
+    { type: "WIRE_AUTOPILOT_REFRESH" },
+    null,
+  );
   if (!res?.ok && res?.error) {
     apMessage.textContent = res.error;
     apMessage.className = "ap-msg err";
@@ -364,7 +434,11 @@ apRefreshBtn.addEventListener("click", async () => {
 apStartBtn.addEventListener("click", async () => {
   apMessage.textContent = "Starting Autopilot (newest → oldest)…";
   apMessage.className = "ap-msg";
-  const res = await chrome.runtime.sendMessage({ type: "WIRE_AUTOPILOT_START" });
+  const res = await safeRuntimeMessage<{ ok?: boolean; error?: string } | null>(
+    chrome.runtime,
+    { type: "WIRE_AUTOPILOT_START" },
+    null,
+  );
   if (!res?.ok && res?.error) {
     apMessage.textContent = res.error;
     apMessage.className = "ap-msg err";
@@ -373,7 +447,7 @@ apStartBtn.addEventListener("click", async () => {
 });
 
 apStopBtn.addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({ type: "WIRE_AUTOPILOT_STOP" });
+  await safeRuntimeMessage(chrome.runtime, { type: "WIRE_AUTOPILOT_STOP" }, null);
   await refresh();
 });
 
@@ -383,6 +457,6 @@ window.addEventListener("unload", () => {
 
 void refresh().then(() => {
   if (serverUrl.value.trim() && ingestToken.value.trim()) {
-    void chrome.runtime.sendMessage({ type: "WIRE_AUTOPILOT_REFRESH" }).then(() => refresh());
+    void safeRuntimeMessage(chrome.runtime, { type: "WIRE_AUTOPILOT_REFRESH" }, null).then(() => refresh());
   }
 });

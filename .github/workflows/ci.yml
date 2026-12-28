@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: UI typecheck, test, build
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Extension typecheck, test, build
+        working-directory: extension
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+          pnpm build
+
+      - name: Go vet and tests
+        run: |
+          CGO_ENABLED=1 go vet -tags "$(cat build-tags.txt)" ./...
+          CGO_ENABLED=1 go test -tags "$(cat build-tags.txt)" ./...
+          CGO_ENABLED=1 go test -tags "$(cat build-tags.txt),wire_drop" ./internal/dropsupervisor ./internal/appconfig ./internal/wireruntime

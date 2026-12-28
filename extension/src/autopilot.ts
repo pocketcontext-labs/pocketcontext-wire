@@ -2,6 +2,8 @@
 // incremental watermark skip/delta engine, and config helpers for the opt-in
 // PocketContext Wire Autopilot (full-speed ON/OFF, Echo-parity Skip unchanged).
 
+import { shouldSkipUnchangedThread } from "./kit";
+
 export type EnrichmentKind = "dms" | "groups" | "channels" | "contacts";
 
 export const ALL_ENRICHMENT_KINDS: EnrichmentKind[] = [
@@ -346,11 +348,31 @@ export function canFastSkipSidebarChat(
     return true;
   }
 
-  // Backward compatibility with earlier sidebarSignature-only entries.
+  // Backward compatibility with earlier sidebarSignature-only entries & midnight rollover via kit.
   if (!localSynced.sidebarSignature) return false;
   const currentSig = buildSidebarSignature(row.preview, row.lastMessageAt);
   if (!currentSig) return false;
-  return currentSig === localSynced.sidebarSignature;
+  if (currentSig === localSynced.sidebarSignature) return true;
+  const sigSep = localSynced.sidebarSignature.indexOf("|");
+  const trackedTime = sigSep >= 0 ? localSynced.sidebarSignature.slice(0, sigSep) : "";
+  const trackedPrev = sigSep >= 0 ? localSynced.sidebarSignature.slice(sigSep + 1) : "";
+  const decision = shouldSkipUnchangedThread(
+    {
+      key: row.chatKey,
+      previewHash: normalizeSidebarPreview(row.preview),
+      timeLabel: (row.lastMessageAt || "").trim().slice(0, 16),
+      hasUnread: row.isUnread,
+    },
+    {
+      fingerprint: localSynced.sidebarSignature,
+      previewHash: normalizeSidebarPreview(localSynced.preview ?? trackedPrev),
+      timeLabel: trackedTime,
+      messageCount: serverWatermark?.message_count ?? (allowEmptySkip ? 1 : 0),
+      syncedAtMs: localSynced.syncedAt,
+    },
+    { skipUnchanged, skipUnread: false },
+  );
+  return decision.skip;
 }
 
 /**

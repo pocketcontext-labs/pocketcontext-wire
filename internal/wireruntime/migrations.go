@@ -51,6 +51,23 @@ func init() {
 	core.AppMigrations.Register(migrate1810900010WireSyncRequests, func(app core.App) error {
 		return nil
 	}, "1810900010_wire_sync_requests.js")
+
+	core.AppMigrations.Register(migrate1810900011WireSettingsValueLimit, func(app core.App) error {
+		return nil
+	}, "1810900011_wire_settings_value_limit.js")
+}
+
+func migrate1810900011WireSettingsValueLimit(app core.App) error {
+	col, err := app.FindCollectionByNameOrId("wire_settings")
+	if err != nil || col == nil {
+		return err
+	}
+	tf, ok := col.Fields.GetByName("value_json").(*core.TextField)
+	if !ok || tf == nil || tf.Max >= 65536 {
+		return nil
+	}
+	tf.Max = 65536
+	return app.Save(col)
 }
 
 func migrate1810900010WireSyncRequests(app core.App) error {
