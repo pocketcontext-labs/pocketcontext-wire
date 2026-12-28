@@ -11,6 +11,57 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-wire/internal/buildinfo"
 )
 
+// ReadOps returns the authoritative list of read ops handled by DispatchRead.
+func ReadOps() []string {
+	return []string{
+		"workspace.info",
+		"stats.overview",
+		"search.global",
+		"chat.list",
+		"chat.get",
+		"chat.members",
+		"contact.list",
+		"contact.get",
+		"message.list",
+		"message.get",
+		"ingest.runs",
+		"enrichment.queue",
+		"sync.status",
+		"token.list",
+		"settings.get",
+	}
+}
+
+// WriteOps returns the authoritative list of write ops handled by DispatchWrite.
+func WriteOps() []string {
+	return []string{
+		"ingest.batch",
+		"import.json",
+		"chat.note",
+		"contact.note",
+		"sync.request",
+		"token.create",
+		"token.revoke",
+		"settings.mcp_redirects.set",
+	}
+}
+
+// DispatchRead executes one authenticated Wire read operation.
+func DispatchRead(app core.App, r *http.Request, op string, input map[string]any) (any, error) {
+	if input == nil {
+		input = map[string]any{}
+	}
+	return handleRead(app, r, strings.TrimSpace(op), input)
+}
+
+// DispatchWrite executes one authenticated Wire write operation.
+func DispatchWrite(app core.App, r *http.Request, op string, input map[string]any, actor, reportedAgent, idempotencyKey string) (any, error) {
+	if input == nil {
+		input = map[string]any{}
+	}
+	return handleWrite(app, r, strings.TrimSpace(op), input, actor, reportedAgent, idempotencyKey)
+}
+
 func handleRead(app core.App, r *http.Request, op string, input map[string]any) (any, error) {
 	switch op {
 	case "workspace.info":
@@ -30,6 +81,14 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 			"mcp_redirect_exceptions": redirects,
 			"telegram_variant":        DetectPreferredTelegramVariant(app),
 			"counts":                  counts,
+			"read_ops":                ReadOps(),
+			"write_ops":               WriteOps(),
+			"portable_backup": map[string]any{
+				"format":       "drop-backup/v1",
+				"backup_path":  "/api/wire/portable-backup",
+				"restore_path": "/api/wire/portable-restore",
+				"max_bytes":    maxPortableRestoreBytes,
+			},
 		}, nil
 
 	// Also return chat type breakdown & active token count for Overview cards.
@@ -181,6 +240,44 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 		}
 		return map[string]any{"items": items, "limit": limit, "offset": offset}, nil
 
+	case "message.get":
+		id := strings.TrimSpace(stringArg(input, "id"))
+		messageUID := strings.TrimSpace(stringArg(input, "message_uid"))
+		chatID := strings.TrimSpace(stringArg(input, "chat_id"))
+		if id == "" && messageUID == "" {
+			return nil, badRequest("id or message_uid is required")
+		}
+		var rec *core.Record
+		if id != "" {
+			if found, err := app.FindRecordById("messages", id); err == nil && found != nil {
+				rec = found
+			}
+		}
+		if rec == nil && messageUID != "" {
+			filter := "message_uid = {:uid}"
+			params := dbx.Params{"uid": messageUID}
+			if chatID != "" {
+				filter = "chat_id = {:cid} && message_uid = {:uid}"
+				params["cid"] = chatID
+			}
+			if found, err := app.FindFirstRecordByFilter("messages", filter, params); err == nil && found != nil {
+				rec = found
+			}
+		}
+		if rec == nil {
+			return nil, notFound("message not found")
+		}
+		var chatMap map[string]any
+		if cid := strings.TrimSpace(rec.GetString("chat_id")); cid != "" {
+			if chatRec, err := app.FindRecordById("chats", cid); err == nil && chatRec != nil {
+				chatMap = recordToMap(chatRec)
+			}
+		}
+		return map[string]any{
+			"message": recordToMap(rec),
+			"chat":    chatMap,
+		}, nil
+
 	case "ingest.runs":
 		limit, offset := pageBounds(input, 30, 100)
 		items, err := listRecords(app, "ingest_runs", "", "-created", limit, offset)
@@ -210,9 +307,13 @@ func handleRead(app core.App, r *http.Request, op string, input map[string]any) 
 		if err != nil {
 			return nil, err
 		}
+		host := ""
+		if r != nil {
+			host = r.Host
+		}
 		return map[string]any{
 			"mcp_redirect_exceptions": redirects,
-			"host":                    r.Host,
+			"host":                    host,
 		}, nil
 
 	default:
