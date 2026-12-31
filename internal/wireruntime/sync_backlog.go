@@ -229,6 +229,19 @@ func normalizeSyncKind(raw string) string {
 
 func expireStaleSyncRequests(app core.App, now time.Time) {
 	cutoff := now.UTC().Format(time.RFC3339)
+	var exists struct {
+		HasExpired int `db:"has_expired"`
+	}
+	if err := app.DB().NewQuery(
+		`SELECT 1 AS has_expired
+		 FROM sync_requests
+		 WHERE status IN ('pending', 'claimed')
+		   AND TRIM(COALESCE(expires_at, '')) != ''
+		   AND expires_at < {:now}
+		 LIMIT 1`,
+	).Bind(dbx.Params{"now": cutoff}).One(&exists); err != nil || exists.HasExpired == 0 {
+		return
+	}
 	_, _ = app.DB().NewQuery(
 		`UPDATE sync_requests
 		 SET status = 'failed',

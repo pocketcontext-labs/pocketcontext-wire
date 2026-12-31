@@ -4,13 +4,19 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-core/mirror"
 )
 
-const ingestTokenPrefix = "wire_ing_"
+const (
+	ingestTokenPrefix        = "wire_ing_"
+	ingestTokenTouchThrottle = 1 * time.Hour
+)
+
+var tokenNow = func() time.Time { return time.Now().UTC() }
 
 func hashIngestToken(plain string) string {
 	return mirror.HashIngestToken(plain)
@@ -98,6 +104,14 @@ func RevokeIngestToken(app core.App, id string) (IngestTokenMeta, error) {
 }
 
 func ValidateIngestToken(app core.App, rawToken string) (*IngestTokenMeta, bool) {
+	return validateIngestToken(app, rawToken, true)
+}
+
+func ValidateIngestTokenReadOnly(app core.App, rawToken string) (*IngestTokenMeta, bool) {
+	return validateIngestToken(app, rawToken, false)
+}
+
+func validateIngestToken(app core.App, rawToken string, touch bool) (*IngestTokenMeta, bool) {
 	token := strings.TrimSpace(rawToken)
 	if !strings.HasPrefix(token, ingestTokenPrefix) || len(token) < len(ingestTokenPrefix)+16 {
 		return nil, false
@@ -114,14 +128,26 @@ func ValidateIngestToken(app core.App, rawToken string) (*IngestTokenMeta, bool)
 	if rec.GetString("revoked_at") != "" {
 		return nil, false
 	}
-	now := NowUTC()
-	rec.Set("last_used_at", now)
-	_ = app.Save(rec)
+	lastUsedAt := rec.GetString("last_used_at")
+	if touch {
+		now := tokenNow().UTC()
+		shouldWrite := lastUsedAt == ""
+		if !shouldWrite {
+			if prev, parseErr := time.Parse(time.RFC3339, lastUsedAt); parseErr != nil || now.Sub(prev) >= ingestTokenTouchThrottle {
+				shouldWrite = true
+			}
+		}
+		if shouldWrite {
+			lastUsedAt = now.Format(time.RFC3339)
+			rec.Set("last_used_at", lastUsedAt)
+			_ = app.Save(rec)
+		}
+	}
 	return &IngestTokenMeta{
 		ID:          rec.Id,
 		Label:       rec.GetString("label"),
 		TokenPrefix: rec.GetString("token_prefix"),
-		LastUsedAt:  now,
+		LastUsedAt:  lastUsedAt,
 		RevokedAt:   "",
 		Created:     rec.GetString("created"),
 	}, true

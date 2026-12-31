@@ -130,8 +130,18 @@ func registerAuthenticatedRoutes(e *core.ServeEvent) {
 
 func registerIngestRoutes(e *core.ServeEvent) {
 	authorizeIngest := func(re *core.RequestEvent) (source string, tokenLabel string, ok bool) {
+		readOnly := re.Request.Method == http.MethodGet || re.Request.Method == http.MethodHead
+		recordExtVersion := func(label string) {
+			extVer := re.Request.Header.Get(ExtensionVersionHeader)
+			if readOnly {
+				RecordExtensionVersionReadOnly(re.App, extVer, label)
+			} else {
+				RecordExtensionVersion(re.App, extVer, label)
+			}
+		}
+
 		if re.Auth != nil && re.Auth.Collection().Name == "users" {
-			RecordExtensionVersion(re.App, re.Request.Header.Get(ExtensionVersionHeader), "owner-session")
+			recordExtVersion("owner-session")
 			return "owner", "owner-session", true
 		}
 		token := strings.TrimSpace(re.Request.Header.Get("X-Wire-Ingest-Token"))
@@ -141,8 +151,15 @@ func registerIngestRoutes(e *core.ServeEvent) {
 				token = strings.TrimSpace(authHeader[7:])
 			}
 		}
-		if meta, valid := ValidateIngestToken(re.App, token); valid && meta != nil {
-			RecordExtensionVersion(re.App, re.Request.Header.Get(ExtensionVersionHeader), meta.Label)
+		var meta *IngestTokenMeta
+		var valid bool
+		if readOnly {
+			meta, valid = ValidateIngestTokenReadOnly(re.App, token)
+		} else {
+			meta, valid = ValidateIngestToken(re.App, token)
+		}
+		if valid && meta != nil {
+			recordExtVersion(meta.Label)
 			return "extension", meta.Label, true
 		}
 		return "", "", false

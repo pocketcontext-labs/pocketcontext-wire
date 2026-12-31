@@ -278,9 +278,13 @@ async function flushQueue(): Promise<{ ok: boolean; upserted: number; remaining:
 async function flushAllQueued(
   maxBatches = 20,
 ): Promise<{ ok: boolean; upserted: number; remaining: number; batches: number; error?: string }> {
+  await enqueueChain;
+  let remaining = (await getQueue()).length;
+  if (remaining === 0) {
+    return { ok: true, upserted: 0, remaining: 0, batches: 0 };
+  }
   let totalUpserted = 0;
   let batches = 0;
-  let remaining = (await getQueue()).length;
   for (let i = 0; i < maxBatches; i++) {
     const res = await flushQueue();
     totalUpserted += res.upserted;
@@ -910,11 +914,11 @@ function tabMatchesServerOrigin(tabUrl: string | undefined, serverUrl: string): 
   }
 }
 
-async function hasOpenWireServerTab(serverUrl: string): Promise<boolean> {
+async function hasActiveWireServerTab(serverUrl: string): Promise<boolean> {
   if (!serverUrl) return false;
   try {
-    const allTabs = await chrome.tabs.query({});
-    return allTabs.some((t) => tabMatchesServerOrigin(t.url || t.pendingUrl, serverUrl));
+    const activeTabs = await chrome.tabs.query({ active: true });
+    return activeTabs.some((t) => tabMatchesServerOrigin(t.url || t.pendingUrl, serverUrl));
   } catch {
     return false;
   }
@@ -1155,8 +1159,8 @@ function ensureBacklogWatcher(): Promise<void> {
       if (!cfg.wireEnabled || !cfg.wireServerUrl || !cfg.wireIngestToken) {
         return;
       }
-      const wireOpen = await hasOpenWireServerTab(cfg.wireServerUrl);
-      if (!wireOpen) {
+      const wireActive = await hasActiveWireServerTab(cfg.wireServerUrl);
+      if (!wireActive) {
         return;
       }
       if (backlogProcessing) {
@@ -1167,7 +1171,7 @@ function ensureBacklogWatcher(): Promise<void> {
       if (items.length > 0) {
         await drainSyncBacklog(items);
       } else {
-        await sleepMs(250);
+        await sleepMs(1000);
       }
     }
   };
@@ -1234,7 +1238,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   });
 });
 
-// Start backlog watcher immediately on service worker wakeup if a Wire tab is open.
+// Start backlog watcher immediately on service worker wakeup if a Wire tab is active.
 void ensureBacklogWatcher();
 
 chrome.tabs.onRemoved.addListener((tabId) => {

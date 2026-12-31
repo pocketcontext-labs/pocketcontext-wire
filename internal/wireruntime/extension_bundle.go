@@ -28,7 +28,7 @@ const (
 	extensionInstallDir       = "~/.pocketcontext/extensions/" + extensionAppID
 	extensionBundleAssetPath  = "extension/bundle/extension.zip"
 	extensionMaxVersionLen    = 40
-	extensionRecordThrottle   = 5 * time.Minute
+	extensionRecordThrottle   = 1 * time.Hour
 )
 
 var (
@@ -130,8 +130,19 @@ func readExtensionClientStatus(app core.App) extensionClientStatus {
 }
 
 // RecordExtensionVersion records the last-seen Chrome extension version in wire_settings.
-// Writes are throttled to at most once every 5 minutes unless the reported version changes.
+// Writes are throttled to at most once every hour unless the reported version changes.
 func RecordExtensionVersion(app core.App, version string, tokenLabel string) {
+	recordExtensionVersion(app, version, tokenLabel, true)
+}
+
+// RecordExtensionVersionReadOnly records the Chrome extension version only when
+// no version is stored yet or when the reported version has changed, avoiding
+// SQLite writes on steady-state read-only (GET/HEAD) ingest requests.
+func RecordExtensionVersionReadOnly(app core.App, version string, tokenLabel string) {
+	recordExtensionVersion(app, version, tokenLabel, false)
+}
+
+func recordExtensionVersion(app core.App, version string, tokenLabel string, touchSeenAt bool) {
 	if app == nil {
 		return
 	}
@@ -150,10 +161,15 @@ func RecordExtensionVersion(app core.App, version string, tokenLabel string) {
 		var prev extensionClientStatus
 		if raw := strings.TrimSpace(rec.GetString("value_json")); raw != "" {
 			if jsonErr := json.Unmarshal([]byte(raw), &prev); jsonErr == nil {
-				if prev.Version == cleanVersion && prev.SeenAt != "" {
-					if seenAt, parseErr := time.Parse(time.RFC3339, prev.SeenAt); parseErr == nil {
-						if now.Sub(seenAt) < extensionRecordThrottle {
-							return
+				if prev.Version == cleanVersion {
+					if !touchSeenAt {
+						return
+					}
+					if prev.SeenAt != "" {
+						if seenAt, parseErr := time.Parse(time.RFC3339, prev.SeenAt); parseErr == nil {
+							if now.Sub(seenAt) < extensionRecordThrottle {
+								return
+							}
 						}
 					}
 				}
