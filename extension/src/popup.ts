@@ -1,9 +1,10 @@
 import type { AutopilotConfig, AutopilotState, EnrichmentKind } from "./autopilot";
 import type { WireSettings, WireStats } from "./background";
-import { derivePopupControls, safeRuntimeMessage } from "./kit";
+import { derivePopupControls, normalizeBackendUrl, openBackendTab, safeRuntimeMessage } from "./kit";
 
 const enabledToggle = document.getElementById("enabledToggle") as HTMLInputElement;
 const enabledLabel = document.getElementById("enabledLabel") as HTMLSpanElement;
+const openWireBtn = document.getElementById("openWireBtn") as HTMLButtonElement;
 const queueCount = document.getElementById("queueCount") as HTMLSpanElement;
 const capturedCount = document.getElementById("capturedCount") as HTMLSpanElement;
 const upsertedCount = document.getElementById("upsertedCount") as HTMLSpanElement;
@@ -48,6 +49,7 @@ const kindCounts: Record<EnrichmentKind, HTMLSpanElement> = {
 
 let latestDiag: Record<string, unknown> | null = null;
 let latestApConfig: AutopilotConfig | null = null;
+let latestServerUrl = "";
 let latestTrackedCount = 0;
 let syncingNow = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -177,9 +179,15 @@ function renderState(res: {
   autopilotState?: AutopilotState;
   trackedCount?: number;
 }) {
+  latestServerUrl = res.settings.wireServerUrl || "";
   latestTrackedCount = typeof res.trackedCount === "number" ? res.trackedCount : 0;
   enabledToggle.checked = res.settings.wireEnabled !== false;
   enabledLabel.textContent = enabledToggle.checked ? "Active" : "Paused";
+  const normalizedBackendUrl = normalizeBackendUrl(latestServerUrl);
+  openWireBtn.disabled = !normalizedBackendUrl;
+  openWireBtn.title = normalizedBackendUrl
+    ? `Open ${normalizedBackendUrl}`
+    : "Configure Wire Server URL in Settings first";
   if (document.activeElement !== serverUrl) {
     serverUrl.value = res.settings.wireServerUrl || "";
   }
@@ -243,6 +251,15 @@ enabledToggle.addEventListener("change", async () => {
     null,
   );
   await refresh();
+});
+
+openWireBtn.addEventListener("click", (e) => {
+  void (async () => {
+    const res = await openBackendTab(latestServerUrl, {
+      forceNewTab: e.metaKey || e.ctrlKey || e.shiftKey,
+    });
+    if (!res.ok) setSettingsOpen(true);
+  })();
 });
 
 settingsToggleBtn.addEventListener("click", () => {

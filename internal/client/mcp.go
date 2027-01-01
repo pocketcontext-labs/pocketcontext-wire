@@ -5,17 +5,20 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/signal"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 	"github.com/pocketcontext-labs/pocketcontext-core/mcpobserve"
+	"github.com/pocketcontext-labs/pocketcontext-core/mirror"
 	"github.com/pocketcontext-labs/pocketcontext-wire/internal/appconfig"
 	"github.com/pocketcontext-labs/pocketcontext-wire/internal/buildinfo"
 )
@@ -188,7 +191,7 @@ func mcpClient(ctx context.Context, api http.Handler, cfg *appconfig.PublicConfi
 		http: &http.Client{Transport: &mcpTransport{api: api, cfg: cfg, caller: caller, ctx: ctx}, Timeout: 45 * time.Second, CheckRedirect: noRedirect}}, nil
 }
 
-func addMCPTool[I any](server *mcp.Server, api http.Handler, cfg *appconfig.PublicConfig, name, description string, readOnly bool, fn func(*Client, I) (any, error)) {
+func addMCPTool[I any](server *mcp.Server, cfg *appconfig.PublicConfig, getClient func(context.Context) (*Client, error), name, description string, readOnly bool, fn func(*Client, I) (any, error)) {
 	closed, destructive := false, !readOnly
 	mcp.AddTool(server, &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive, OpenWorldHint: &closed}}, func(ctx context.Context, _ *mcp.CallToolRequest, input I) (result *mcp.CallToolResult, structured any, err error) {
 		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -202,7 +205,7 @@ func addMCPTool[I any](server *mcp.Server, api http.Handler, cfg *appconfig.Publ
 				observation.toolError(err, ctx.Err())
 			}
 		}()
-		c, err := mcpClient(ctx, api, cfg)
+		c, err := getClient(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -210,7 +213,7 @@ func addMCPTool[I any](server *mcp.Server, api http.Handler, cfg *appconfig.Publ
 		if err != nil {
 			return nil, nil, err
 		}
-		raw, err := json.Marshal(data)
+		raw, err := mirror.MarshalWithoutBinaryMedia(data)
 		if err != nil {
 			return nil, nil, &mcpClassifiedError{reason: "internal_error", err: err}
 		}
@@ -248,30 +251,54 @@ type mcpQueryInput struct {
 }
 
 func addMCPTools(server *mcp.Server, api http.Handler, cfg *appconfig.PublicConfig) {
-	addMCPTool(server, api, cfg, "wire_read", "Read workspace info, archive overview stats, global search, chats, topics, chat members, contacts, messages (list or single message.get with parent chat), ingest runs, enrichment queue, sync status, write-only ingest token metadata, or workspace settings.", true, func(c *Client, in mcpWireReadInput) (any, error) {
+	addMCPToolsWith(server, cfg, func(ctx context.Context) (*Client, error) {
+		return mcpClient(ctx, api, cfg)
+	})
+}
+
+func addMCPToolsWith(server *mcp.Server, cfg *appconfig.PublicConfig, getClient func(context.Context) (*Client, error)) {
+	addMCPTool(server, cfg, getClient, "wire_read", "Read workspace info, archive overview stats, global search, chats, topics, chat members, contacts, messages (list or single message.get with parent chat), ingest runs, enrichment queue, sync status, write-only ingest token metadata, or workspace settings.", true, func(c *Client, in mcpWireReadInput) (any, error) {
 		if strings.TrimSpace(in.Op) == "" {
 			return nil, mcpDiagnosticError("invalid_input", "op is required")
 		}
 		return c.WireRead(strings.TrimSpace(in.Op), in.Input)
 	})
-	addMCPTool(server, api, cfg, "wire_write", "Ingest captured Telegram Web batches, import Telegram Desktop JSON exports, add notes on chats/contacts, enqueue on-demand extension sync requests, create or revoke write-only ingest tokens, or configure MCP OAuth redirect exceptions.", false, func(c *Client, in mcpWireWriteInput) (any, error) {
+	addMCPTool(server, cfg, getClient, "wire_write", "Ingest captured Telegram Web batches, import Telegram Desktop JSON exports, add notes on chats/contacts, enqueue on-demand extension sync requests, create or revoke write-only ingest tokens, or configure MCP OAuth redirect exceptions.", false, func(c *Client, in mcpWireWriteInput) (any, error) {
 		if strings.TrimSpace(in.Op) == "" {
 			return nil, mcpDiagnosticError("invalid_input", "op is required")
 		}
 		return c.WireAgentWrite(strings.TrimSpace(in.Op), in.Input, in.IdempotencyKey, in.ReportedAgent)
 	})
-	addMCPTool(server, api, cfg, "wire_search", "Full-text FTS5 search over Telegram messages, chats, or contacts.", true, func(c *Client, in mcpSearchInput) (any, error) {
+	addMCPTool(server, cfg, getClient, "wire_search", "Full-text FTS5 search over Telegram messages, chats, or contacts.", true, func(c *Client, in mcpSearchInput) (any, error) {
 		return mcpSearch(c, cfg, in)
 	})
-	addMCPTool(server, api, cfg, "wire_schema", "Show SQL-readable tables, columns, and search indexes.", true, func(c *Client, _ mcpSchemaInput) (any, error) {
+	addMCPTool(server, cfg, getClient, "wire_schema", "Show SQL-readable tables, columns, and search indexes.", true, func(c *Client, _ mcpSchemaInput) (any, error) {
 		return c.Must(http.MethodGet, "/api/context/schema", nil)
 	})
-	addMCPTool(server, api, cfg, "wire_query", "Run one bounded read-only SQL SELECT over columns listed by wire_schema.", true, func(c *Client, in mcpQueryInput) (any, error) {
+	addMCPTool(server, cfg, getClient, "wire_query", "Run one bounded read-only SQL SELECT over columns listed by wire_schema.", true, func(c *Client, in mcpQueryInput) (any, error) {
 		if strings.TrimSpace(in.SQL) == "" {
 			return nil, mcpDiagnosticError("invalid_input", "sql is required")
 		}
 		return c.Must(http.MethodPost, "/api/context/query", map[string]string{"sql": in.SQL})
 	})
+}
+
+func runMCPStdio(getClient func(context.Context) (*Client, error)) error {
+	cfg, err := appconfig.LoadPublicConfig()
+	if err != nil {
+		return fail(1, "load MCP config: %v", err)
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: appconfig.Identity.DisplayName, Version: buildinfo.Version}, &mcp.ServerOptions{
+		Instructions: mcpInstructions,
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	addMCPToolsWith(server, cfg, getClient)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
+		return fail(1, "MCP stdio server: %v", err)
+	}
+	return nil
 }
 
 func mcpSearch(c *Client, cfg *appconfig.PublicConfig, in mcpSearchInput) (any, error) {
